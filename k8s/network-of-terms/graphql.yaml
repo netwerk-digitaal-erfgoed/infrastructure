@@ -19,7 +19,7 @@ spec:
       - name: app
         image:
           repository: ghcr.io/netwerk-digitaal-erfgoed/network-of-terms-graphql
-          tag: 20261207090704-4384fe8 # {"$imagepolicy": "nde:network-of-terms-graphql:tag"}
+          tag: 20261207121800-a5a9cb6 # {"$imagepolicy": "nde:network-of-terms-graphql:tag"}
         port: 3123
         env:
           - name: GTAA_CREDENTIALS
