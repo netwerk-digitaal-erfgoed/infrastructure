@@ -183,6 +183,8 @@ SURF manages the network, so the address can change; check it again before relyi
   To configure the status page, log in at the [dashboard](https://dashboard.uptimerobot.com).
   Start an announcement’s title with the service it concerns, so that service’s website can show it as a banner:
   `[DR]` Dataset Register, `[TN]` Termennetwerk, `[DKG]` Dataset Knowledge Graph, `[GN]` GeoNames.
-  For now only the Dataset Register shows banners. A banner appears once the announcement is published and its start
-  date has passed, and disappears at its end date or when the announcement is archived.
+  The Dataset Register and the Termennetwerk show banners. A banner appears once the announcement is published and its
+  start date has passed, and disappears at its end date or when the announcement is archived.
+  Static websites read announcements from [status-announcements](k8s/status/announcements.yaml), which holds the
+  UptimeRobot API key: `https://status-announcements.netwerkdigitaalerfgoed.nl/announcements?service=TN`.
 * Lettermint.co sends our transactional e-mail.
