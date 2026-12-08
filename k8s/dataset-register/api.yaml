@@ -22,7 +22,7 @@ spec:
       - name: app
         image:
           repository: ghcr.io/netwerk-digitaal-erfgoed/dataset-register/apps-api
-          tag: 20261207081923-2a81996 # {"$imagepolicy": "nde:dataset-register-api:tag"}
+          tag: 20261208053657-5ffc9b7 # {"$imagepolicy": "nde:dataset-register-api:tag"}
         port: 3000
         env:
           - name: SPARQL_URL
