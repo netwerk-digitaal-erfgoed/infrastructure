@@ -1,0 +1,52 @@
+# Serves the status page’s announcements per service (“[TN] …”), so websites
+# can show them as a banner without holding the UptimeRobot API key.
+# https://github.com/netwerk-digitaal-erfgoed/services/tree/main/apps/status-announcements
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: status-announcements
+  namespace: nde
+spec:
+  serviceAccountName: nde
+  interval: 30m
+  chart:
+    spec:
+      chart: helm/nde-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: nde
+  values:
+    # One pod: each asks UptimeRobot once a minute, against an account-wide
+    # limit of ten requests a minute. Websites show no banner while it is down.
+    workload:
+      replicas: 1
+    containers:
+      - name: app
+        image:
+          repository: ghcr.io/netwerk-digitaal-erfgoed/status-announcements
+          tag: latest # {"$imagepolicy": "nde:status-announcements:tag"}
+        port: 3000
+        env:
+          - name: UPTIMEROBOT_STATUS_PAGE_ID
+            value: "891828"
+          - name: UPTIMEROBOT_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: uptimerobot
+                key: read-only-api-key
+        readinessProbe:
+          httpGet:
+            path: /announcements?service=TN
+          # The first request waits up to 2 s for UptimeRobot.
+          timeoutSeconds: 3
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 128Mi
+    ingresses:
+      - hosts:
+          - status-announcements.netwerkdigitaalerfgoed.nl
