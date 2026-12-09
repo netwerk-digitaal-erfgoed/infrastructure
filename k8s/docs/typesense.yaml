@@ -1,0 +1,199 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: docs-typesense
+spec:
+  serviceAccountName: nde
+  interval: 30m
+  chart:
+    spec:
+      chart: helm/nde-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: nde
+  values:
+    # Search index for docs.nde.nl. The crawler CronJob below crawls the site
+    # into one collection per locale (nde-docs-en, nde-docs-nl) with the admin
+    # key, and browsers query it directly with a search-only key. The ingress
+    # exposes only the search endpoint, so the admin API stays in the cluster.
+    # This is a separate instance from dataset-register-typesense, which stays
+    # internal.
+    workload:
+      type: statefulset
+
+    service:
+      port: 8108
+
+    containers:
+      - name: app
+        image:
+          # v30 for Dutch stemming. Auto-updates within v30 only, like
+          # dataset-register-typesense (see there for the tag pattern).
+          repository: typesense/typesense
+          tag: "30.2" # {"$imagepolicy": "nde:docs-typesense:tag"}
+        flux:
+          policy:
+            type: semver
+            pattern: '^(?P<version>\d+\.\d+)$'
+            extract: '$version.0'
+            range: ">=30.0.0 <31.0.0"
+        port: 8108
+        env:
+          - name: TYPESENSE_DATA_DIR
+            value: "/data"
+          - name: TYPESENSE_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: docs-typesense
+                key: api-key
+          # Browsers on docs.nde.nl query Typesense directly.
+          - name: TYPESENSE_ENABLE_CORS
+            value: "true"
+          - name: TYPESENSE_CORS_DOMAINS
+            value: "https://docs.nde.nl"
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 512Mi
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8108
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8108
+          timeoutSeconds: 5
+          failureThreshold: 3
+        volumeMounts:
+          - name: data
+            mountPath: /data
+
+    # No backup: every crawl rebuilds the index.
+    persistentVolumes:
+      - name: data
+        size: 1Gi
+
+    ingresses:
+      - hosts:
+          - search.docs.nde.nl
+        # The search box only calls /multi_search.
+        paths:
+          - path: /multi_search
+            pathType: Exact
+
+    # Recrawls the site every hour, so search lags a docs deploy by at most an
+    # hour. Crawl now: create a Job from the CronJob docs-typesense-crawler in the
+    # Kubernetes dashboard. A crawl takes about two minutes.
+    cronjobs:
+      - name: crawler
+        schedule: "15 * * * *"
+        concurrencyPolicy: Forbid
+        backoffLimit: 1
+        activeDeadlineSeconds: 1800
+        restartPolicy: Never
+        # Pinned: 0.12 is the first release that works with Typesense 30.
+        image: typesense/docsearch-scraper:0.12.2
+        flux:
+          enabled: false
+        # The image has no jq and its Python runs only through pipenv.
+        command: ["pipenv", "run", "python", "/scripts/crawl.py"]
+        env:
+          - name: SITE_URL
+            value: "https://docs.nde.nl"
+          # Selectors and stop URLs live with the site they describe.
+          - name: SCRAPER_CONFIG_URL
+            value: "https://raw.githubusercontent.com/netwerk-digitaal-erfgoed/netwerk-digitaal-erfgoed.github.io/main/typesense-scraper.json"
+          - name: TYPESENSE_HOST
+            value: "docs-typesense"
+          - name: TYPESENSE_PORT
+            value: "8108"
+          - name: TYPESENSE_PROTOCOL
+            value: "http"
+          - name: TYPESENSE_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: docs-typesense
+                key: api-key
+          # Public by design; must match apiKey in the docs repo’s
+          # docusaurus.config.ts.
+          - name: TYPESENSE_SEARCH_API_KEY
+            value: "bdf9532fba18ec11022d4a592d4a3205"
+        volumeMounts:
+          - name: scripts
+            mountPath: /scripts
+            readOnly: true
+        volumes:
+          - name: scripts
+            configMap:
+              name: docs-typesense-crawler
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            memory: 1Gi
+
+    configMaps:
+      - name: crawler
+        data:
+          crawl.py: |
+            # Crawl the site into one Typesense collection per language, so each
+            # collection can use its own language’s stemmer. Each scraper run
+            # builds a new collection, points the nde-docs-<locale> alias at it
+            # and deletes the old one.
+            import json
+            import os
+            import subprocess
+            import sys
+            import urllib.error
+            import urllib.request
+
+            typesense_url = "{TYPESENSE_PROTOCOL}://{TYPESENSE_HOST}:{TYPESENSE_PORT}".format(**os.environ)
+            site_url = os.environ["SITE_URL"].rstrip("/")
+
+            # Typesense keeps API keys in its data directory, so create the
+            # search-only key the site uses if the server does not have it yet
+            # (409: it already exists).
+            request = urllib.request.Request(
+                typesense_url + "/keys",
+                method="POST",
+                headers={"X-TYPESENSE-API-KEY": os.environ["TYPESENSE_API_KEY"], "Content-Type": "application/json"},
+                data=json.dumps({
+                    "description": "Search-only key for docs.nde.nl",
+                    "actions": ["documents:search"],
+                    "collections": ["nde-docs-.*"],
+                    "value": os.environ["TYPESENSE_SEARCH_API_KEY"],
+                }).encode(),
+            )
+            try:
+                urllib.request.urlopen(request)
+            except urllib.error.HTTPError as error:
+                if error.code != 409:
+                    raise
+
+            with urllib.request.urlopen(os.environ["SCRAPER_CONFIG_URL"]) as response:
+                base_config = json.load(response)
+
+            # Crawl every locale even if one fails, so its index stays fresh.
+            failed_locales = []
+            for locale in ["en", "nl"]:
+                config = json.loads(json.dumps(base_config))
+                config["index_name"] = "nde-docs-" + locale
+                if locale == "en":
+                    config["start_urls"] = [site_url + "/"]
+                    config["stop_urls"].append("^https?://[^/]+/nl(/|$)")
+                else:
+                    config["start_urls"] = [site_url + "/" + locale + "/"]
+                for field in config["custom_settings"]["field_definitions"]:
+                    if field.get("stem"):
+                        field["locale"] = locale
+                crawl = subprocess.run([sys.executable, "-m", "src.index"], env={**os.environ, "CONFIG": json.dumps(config)})
+                if crawl.returncode != 0:
+                    failed_locales.append(locale)
+            if failed_locales:
+                sys.exit("Crawl failed for: " + ", ".join(failed_locales))
