@@ -81,6 +81,12 @@ spec:
     ingresses:
       - hosts:
           - search.docs.nde.nl
+        annotations:
+          # docs.nde.nl is a CNAME to GitHub Pages, whose CAA records allow
+          # Let’s Encrypt but not HARICA.
+          cert-manager.io/cluster-issuer: letsencrypt
+          # Let’s Encrypt no longer issues client auth certificates.
+          cert-manager.io/usages: server auth,digital signature
         # The search box only calls /multi_search.
         paths:
           - path: /multi_search
