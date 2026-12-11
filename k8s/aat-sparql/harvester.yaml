@@ -1,0 +1,76 @@
+# Harvests Getty’s AAT from its IIIF Change Discovery stream into one N-Triples
+# file per record, on the volume that qlever.yaml indexes.
+# https://github.com/netwerk-digitaal-erfgoed/services/tree/main/apps/change-discovery-harvester
+#
+# The first run reads the whole stream (about 3,750 pages) and fetches every AAT
+# record, at about five records a second: a few hours. Later runs read only what
+# changed since the run before.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: aat-harvester
+spec:
+  serviceAccountName: nde
+  interval: 30m
+  chart:
+    spec:
+      chart: helm/nde-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: nde
+  values:
+    cronjobs:
+      - name: app
+        # Not between 02:00 and 03:00, which the clocks skip or repeat once a year.
+        schedule: "0 4 * * *"
+        timeZone: Europe/Amsterdam
+        # Forbid, not Replace: the first run takes hours, and a replaced run
+        # starts over from its last checkpoint. Running twice at once would also
+        # race on the files.
+        concurrencyPolicy: Forbid
+        # The volume is ReadWriteOnce: while this Job holds it, a QLever pod
+        # recreated on another node cannot start. Bound how long that can
+        # last. The first full harvest took about four hours; a run cut off
+        # resumes from the files it wrote.
+        activeDeadlineSeconds: 28800
+        backoffLimit: 1
+        restartPolicy: Never
+        automountServiceAccountToken: false
+        image: ghcr.io/netwerk-digitaal-erfgoed/change-discovery-harvester:20261211134752-1336ab1 # {"$imagepolicy": "nde:aat-harvester"}
+        env:
+          - name: STREAM
+            value: https://data.getty.edu/vocab/activity-stream/type/type
+          - name: DIRECTORY
+            value: /data/records
+          # Getty’s records name themselves by their new IRIs but link to each
+          # other, and the Network of Terms knows them, by the old ones.
+          - name: REWRITE
+            value: https://data.getty.edu/vocab/aat/=http://vocab.getty.edu/aat/
+        volumeMounts:
+          - name: data
+            mountPath: /data
+        # The same ReadWriteOnce claim the QLever pod mounts. RWO allows several
+        # pods only on one node, hence the podAffinity below.
+        volumes:
+          - name: data
+            persistentVolumeClaim:
+              claimName: aat-sparql-data
+        affinity:
+          podAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app: aat-sparql
+                topologyKey: kubernetes.io/hostname
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        # The volume’s group, as QLever’s pod has it, so the harvester may create
+        # its records/ directory there.
+        securityContext:
+          fsGroup: 100
