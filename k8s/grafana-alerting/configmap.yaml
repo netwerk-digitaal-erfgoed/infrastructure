@@ -21,12 +21,12 @@ data:
               "refId": "A",
               "datasourceUid": "loki",
               "relativeTimeRange": {
-                "from": 900,
+                "from": 3600,
                 "to": 0
               },
               "model": {
                 "refId": "A",
-                "expr": "sum by (service_name) (count_over_time({namespace=\"nde\"} |~ `\"level\":(50|60)[,}]` [15m])) > 0",
+                "expr": "sum by (service_name) (count_over_time({namespace=\"nde\"} |~ `\"level\":(50|60)[,}]` [1h]))",
                 "queryType": "instant"
               }
             },
@@ -59,7 +59,7 @@ data:
           "for": "0s",
           "annotations": {
             "summary": "{{ $labels.service_name }} is logging errors.",
-            "description": "The app logged {{ $values.A.Value }} line(s) at level error or fatal in the last 15 minutes. By convention, error means a person must look; a failing external system is logged as warn."
+            "description": "The app logged {{ $values.A.Value }} line(s) at level error or fatal in the last hour. By convention, error means a person must look; a failing external system is logged as warn."
           },
           "labels": {},
           "isPaused": false,
@@ -161,7 +161,7 @@ data:
               },
               "model": {
                 "refId": "A",
-                "expr": "(time() - kube_cronjob_status_last_successful_time{namespace=\"nde\"}) > 2 * (kube_cronjob_next_schedule_time{namespace=\"nde\"} - kube_cronjob_status_last_schedule_time{namespace=\"nde\"}) + 3600",
+                "expr": "max by (namespace, cronjob) ((time() - kube_cronjob_status_last_successful_time{namespace=\"nde\"}) > 2 * (kube_cronjob_next_schedule_time{namespace=\"nde\"} - kube_cronjob_status_last_schedule_time{namespace=\"nde\"}) + 3600)",
                 "instant": true,
                 "range": false
               }
@@ -221,7 +221,7 @@ data:
               },
               "model": {
                 "refId": "A",
-                "expr": "(kube_job_status_failed{namespace=\"nde\"} > 0) and on (namespace, job_name) ((time() - kube_job_created{namespace=\"nde\"}) < 86400)",
+                "expr": "max by (namespace, workload) (label_replace((kube_job_failed{namespace=\"nde\", condition=\"true\"} == 1) and on (namespace, job_name) ((time() - kube_job_created{namespace=\"nde\"}) < 86400), \"workload\", \"$1\", \"job_name\", \"(.+?)(?:-[0-9]{8,})?\"))",
                 "instant": true,
                 "range": false
               }
@@ -254,8 +254,8 @@ data:
           "execErrState": "Error",
           "for": "0s",
           "annotations": {
-            "summary": "Job {{ $labels.job_name }} failed.",
-            "description": "The Job ended with an error. Check its logs."
+            "summary": "Job {{ $labels.workload }} failed.",
+            "description": "A run of {{ $labels.workload }} failed in the last 24 hours, also after its retries. Check the logs of its latest Jobs."
           },
           "labels": {},
           "isPaused": false,
@@ -281,7 +281,7 @@ data:
               },
               "model": {
                 "refId": "A",
-                "expr": "increase(kube_pod_container_status_restarts_total{namespace=\"nde\"}[1h]) > 3",
+                "expr": "max by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=\"nde\"}[1h]))",
                 "instant": true,
                 "range": false
               }
@@ -302,7 +302,7 @@ data:
                     "evaluator": {
                       "type": "gt",
                       "params": [
-                        0
+                        3
                       ]
                     }
                   }
@@ -313,6 +313,7 @@ data:
           "noDataState": "OK",
           "execErrState": "Error",
           "for": "0s",
+          "keep_firing_for": "1h",
           "annotations": {
             "summary": "Container {{ $labels.container }} in pod {{ $labels.pod }} keeps restarting.",
             "description": "More than three restarts in the last hour."
@@ -341,7 +342,7 @@ data:
               },
               "model": {
                 "refId": "A",
-                "expr": "(kube_pod_container_status_last_terminated_reason{namespace=\"nde\", reason=\"OOMKilled\"} == 1) and on (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=\"nde\"}[1h]) > 0)",
+                "expr": "max by (namespace, pod, container) ((kube_pod_container_status_last_terminated_reason{namespace=\"nde\", reason=\"OOMKilled\"} == 1) and on (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=\"nde\"}[1h]) > 0))",
                 "instant": true,
                 "range": false
               }
@@ -401,7 +402,7 @@ data:
               },
               "model": {
                 "refId": "A",
-                "expr": "kube_deployment_status_replicas_unavailable{namespace=\"nde\"} > 0",
+                "expr": "max by (namespace, deployment) (kube_deployment_status_replicas_unavailable{namespace=\"nde\"}) > 0",
                 "instant": true,
                 "range": false
               }
@@ -461,7 +462,7 @@ data:
               },
               "model": {
                 "refId": "A",
-                "expr": "(kube_statefulset_replicas{namespace=\"nde\"} - kube_statefulset_status_replicas_ready{namespace=\"nde\"}) > 0",
+                "expr": "max by (namespace, statefulset) (kube_statefulset_replicas{namespace=\"nde\"} - kube_statefulset_status_replicas_ready{namespace=\"nde\"}) > 0",
                 "instant": true,
                 "range": false
               }

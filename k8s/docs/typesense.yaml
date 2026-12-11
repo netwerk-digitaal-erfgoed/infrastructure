@@ -156,11 +156,23 @@ spec:
             import os
             import subprocess
             import sys
+            import time
             import urllib.error
             import urllib.request
 
             typesense_url = "{TYPESENSE_PROTOCOL}://{TYPESENSE_HOST}:{TYPESENSE_PORT}".format(**os.environ)
             site_url = os.environ["SITE_URL"].rstrip("/")
+
+            # The pod’s network is not always ready the moment it starts, so the
+            # first connection can be refused. Wait up to a minute for Typesense.
+            for attempt in range(30):
+                try:
+                    with urllib.request.urlopen(typesense_url + "/health", timeout=5):
+                        break
+                except OSError:
+                    if attempt == 29:
+                        raise
+                    time.sleep(2)
 
             # Typesense keeps API keys in its data directory, so create the
             # search-only key the site uses if the server does not have it yet
