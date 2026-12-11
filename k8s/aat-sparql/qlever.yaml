@@ -1,0 +1,221 @@
+# Read-only QLever that serves Getty’s AAT to the Network of Terms, at
+# https://sparql.netwerkdigitaalerfgoed.nl/aat.
+#
+# Getty now publishes AAT as Linked Art, and its own SPARQL endpoint no longer
+# offers full-text search. The harvester CronJob (harvester.yaml) keeps one
+# N-Triples file per AAT record on the shared volume; this pod indexes those
+# files and serves them. It rebuilds once the files have changed and then
+# been left alone for ten minutes.
+#
+# Read-only on purpose: no SPARQL UPDATE and no access token. The index is
+# derived from the files, which are the only state.
+#
+# Co-location: the volume is ReadWriteOnce, so the harvester pins itself to this
+# pod’s node with podAffinity. This pod is the scheduling anchor; keep its
+# labels stable.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: aat-sparql
+spec:
+  serviceAccountName: nde
+  interval: 30m
+  # The pod builds its index on first start, so it is not Ready at once; don’t
+  # let Helm wait for it (see dataset-knowledge-graph/qlever.yaml).
+  install:
+    disableWait: true
+  upgrade:
+    disableWait: true
+    remediation:
+      remediateLastFailure: false
+  chart:
+    spec:
+      chart: helm/nde-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: nde
+  values:
+    workload:
+      type: statefulset
+
+    containers:
+      - name: app
+        image:
+          repository: adfreiburg/qlever
+          # Newer than the pin of the other stores: the index builder needs
+          # --has-word-normalization and --has-word-restrict-predicates.
+          tag: commit-9365b79c5f
+        flux:
+          enabled: false
+        port: 7001
+        resources:
+          # QLever memory-maps its index, so the limit also bounds the page cache
+          # that keeps it fast. AAT is about 20 million triples plus their
+          # ql:has-word triples: a modest index.
+          requests:
+            cpu: "1"
+            memory: 2Gi
+          limits:
+            cpu: "2"
+            memory: 6Gi
+        startupProbe:
+          httpGet:
+            path: /?query=ASK%20%7B%7D
+            port: 7001
+          periodSeconds: 10
+          failureThreshold: 30 # The pod starts from an empty index, which builds in seconds.
+        # Lenient: the server is down for a moment while a rebuilt index is
+        # swapped in (see swap() below).
+        livenessProbe:
+          httpGet:
+            path: /?query=ASK%20%7B%7D
+            port: 7001
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 30
+        volumeMounts:
+          - name: data
+            mountPath: /data
+        workingDir: /data
+        command:
+          - sh
+          - -c
+          - |
+            # Call the binaries rather than the qlever CLI: the CLI cannot pass
+            # the ql:has-word options to the index builder.
+            #
+            # sh runs a trap only once the foreground command is done, so every
+            # long step below runs in the background and is waited for: a
+            # SIGTERM then stops the pod at once instead of after the grace
+            # period.
+            trap 'echo "SIGTERM received, stopping"; kill $SERVER $BUILD 2>/dev/null; exit 0' TERM INT
+
+            # The harvester writes to records/, which it creates itself so that
+            # it owns it; an empty file is a deleted record.
+
+            start_server() {
+              qlever-server -i index/aat -p 7001 -m 3G -c 1G --default-query-timeout 30s &
+              SERVER=$!
+            }
+
+            stop_server() {
+              kill $SERVER 2>/dev/null
+              wait $SERVER 2>/dev/null
+            }
+
+            # Whether the server answers a query, within five minutes.
+            serving() {
+              for attempt in $(seq 60); do
+                curl -fsS -o /dev/null 'http://localhost:7001/?query=ASK%20%7B%7D' && return 0
+                kill -0 $SERVER 2>/dev/null || return 1
+                sleep 5
+              done
+              return 1
+            }
+
+            # Build a new index next to the served one, from the records, or
+            # with "empty" from a placeholder triple only. Only a literal that is
+            # a name or note (crm:P190_has_symbolic_content) gets ql:has-word
+            # triples, lowercase and without diacritics, as the Network of Terms
+            # folds its search words. awk 1 rather than cat ends every file with
+            # a newline, so a file without one cannot glue its last triple to
+            # the next file’s first. Getty’s blank nodes have UUID labels, so
+            # labels from different records cannot collide in one stream.
+            build() {
+              rm -rf index-new
+              mkdir index-new
+              echo '{ "num-triples-per-batch": 100000 }' > index-new/aat.settings.json
+              echo '<https://sparql.netwerkdigitaalerfgoed.nl/aat/.well-known/bootstrap> <http://www.w3.org/2000/01/rdf-schema#comment> "Placeholder, so that an AAT without records can be served" .' > index-new/bootstrap.nt
+              {
+                cat index-new/bootstrap.nt
+                [ "$1" = empty ] || find records -name '*.nt' -size +0 -exec awk 1 {} + 2>/dev/null
+              } | (cd index-new && qlever-index -i aat -F nt -f - \
+                    -s aat.settings.json \
+                    --stxxl-memory 2G \
+                    --add-has-word-triples \
+                    --has-word-normalization lowercase-no-accents \
+                    --has-word-restrict-predicates '<http://www.cidoc-crm.org/cidoc-crm/P190_has_symbolic_content>') \
+                && [ -f index-new/aat.meta-data.json ]
+            }
+
+            # Swap the new index in. The server memory-maps its index, so it is
+            # stopped while the directories are renamed. The previous index is
+            # kept until the new one answers, and restored if it does not.
+            swap() {
+              stop_server
+              rm -rf index-old
+              [ -d index ] && mv index index-old
+              mv index-new index
+              start_server
+              if serving; then
+                rm -rf index-old
+                return 0
+              fi
+              echo "ERROR: the new index does not serve, restoring the previous one"
+              stop_server
+              rm -rf index
+              [ -d index-old ] && mv index-old index
+              start_server
+              return 1
+            }
+
+            if [ ! -f index/aat.meta-data.json ]; then
+              # Start from an empty index, which builds in seconds, so the
+              # startup probe passes; the loop below then builds the records,
+              # however long that takes. Dating it back makes records/ newer.
+              echo "No index yet, starting empty at $(date)"
+              build empty & BUILD=$!
+              wait $BUILD && swap || { echo "ERROR: empty index build failed"; exit 1; }
+              touch -d '1970-01-01' index/aat.meta-data.json
+            else
+              start_server
+            fi
+
+            # Rebuild when records/ has changed since the index was built and has
+            # then been quiet for ten minutes, so a long harvest is not indexed
+            # half-way. Each file the harvester replaces, and its checkpoint,
+            # changes the directory, so a run that failed some records still
+            # gets the others indexed. A rebuild that fails leaves the served
+            # index alone and waits for the next change.
+            while true; do
+              # Let Kubernetes restart the container when the server has died.
+              kill -0 $SERVER 2>/dev/null || { echo "ERROR: qlever-server exited"; exit 1; }
+              if [ records -nt index/aat.meta-data.json ] && find records -maxdepth 0 -mmin +10 | grep -q .; then
+                echo "Records changed, rebuilding at $(date)"
+                build & BUILD=$!
+                if wait $BUILD && swap; then
+                  echo "Rebuilt at $(date)"
+                else
+                  echo "ERROR: rebuild failed at $(date), still serving the previous index"
+                  rm -rf index-new
+                  touch index/aat.meta-data.json
+                fi
+              fi
+              sleep 60 & wait $!
+            done
+    securityContext:
+      fsGroup: 100
+
+    volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: aat-sparql-data
+
+    pvcs:
+      - name: data
+        size: 20Gi
+        accessMode: ReadWriteOnce
+
+    ingresses:
+      # The shared SPARQL host, one path per QLever. The TLS certificate is held
+      # by dataset-knowledge-graph/qlever.yaml; like the traffic ingress there,
+      # this one has no TLS of its own and is served with that certificate. No
+      # rewrite either: QLever answers a query on any path.
+      - hosts:
+          - sparql.netwerkdigitaalerfgoed.nl
+        paths:
+          - path: /aat
+            pathType: Prefix
+        tls:
+          enabled: false
