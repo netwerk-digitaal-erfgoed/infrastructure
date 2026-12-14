@@ -1,0 +1,35 @@
+# Limits for the public AAT endpoint, shared by all its visitors.
+#
+# The limits are global, not per client: traefik-shared sees cluster-internal
+# addresses instead of visitors’ IPs (also in X-Forwarded-For), so a per-IP
+# limit would put random visitors in shared buckets. Both middlewares key on
+# the request host; they are attached to the AAT ingress only (qlever.yaml),
+# so other paths on the shared host don’t count towards them.
+#
+# The Network of Terms is exempt by going around the ingress: it queries the
+# cluster-internal Service (http://aat-sparql.nde.svc.cluster.local/).
+#
+# Traefik keeps these counters per replica, so the effective limit is the value
+# below times the number of traefik-shared replicas.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: aat-sparql-rate-limit
+spec:
+  rateLimit:
+    average: 10
+    period: 1s
+    burst: 30
+    sourceCriterion:
+      requestHost: true
+---
+# QLever has 2 cores; more queries at once only make each one slower.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: aat-sparql-in-flight
+spec:
+  inFlightReq:
+    amount: 4
+    sourceCriterion:
+      requestHost: true

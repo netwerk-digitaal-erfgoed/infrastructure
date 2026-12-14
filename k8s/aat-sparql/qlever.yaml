@@ -214,6 +214,9 @@ spec:
       # rewrite either: QLever answers a query on any path.
       - hosts:
           - sparql.netwerkdigitaalerfgoed.nl
+        annotations:
+          # Global limits for public visitors; see rate-limit.yaml.
+          traefik.ingress.kubernetes.io/router.middlewares: nde-aat-sparql-rate-limit@kubernetescrd,nde-aat-sparql-in-flight@kubernetescrd
         paths:
           - path: /aat
             pathType: Prefix
