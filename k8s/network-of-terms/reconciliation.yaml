@@ -31,6 +31,11 @@ spec:
             value: http://nde-otel.monitoring.svc.cluster.local:4318
           - name: TRUST_PROXY
             value: 'true'
+          # Query NDE’s own AAT inside the cluster: faster, and exempt from any rate limit on
+          # the public URL. Not on the status service, whose UptimeRobot monitors can’t reach
+          # a host inside the cluster.
+          - name: SPARQL_ENDPOINT_OVERRIDES
+            value: '{"https://sparql.netwerkdigitaalerfgoed.nl/aat": "http://aat-sparql.nde.svc.cluster.local/"}'
         readinessProbe:
           httpGet:
             path: /reconcile
