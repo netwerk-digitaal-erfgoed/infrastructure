@@ -218,9 +218,8 @@ spec:
           # Limits per visitor IP address. traefik-shared ignores Traefik
           # Middlewares (its kubernetescrd provider is off), so we use the
           # ingress-nginx annotations, which Traefik translates. Both key on
-          # the connection’s remote address. Until SURF enables the PROXY
-          # protocol on the load balancer, that is one of a handful of
-          # cluster-internal SNAT addresses rather than the visitor’s.
+          # the connection’s remote address, which is the visitor’s because
+          # the load balancer passes it on through the PROXY protocol.
           #
           # Traefik keeps these counters per replica, so the effective limit
           # is the value below times the number of traefik-shared replicas.
