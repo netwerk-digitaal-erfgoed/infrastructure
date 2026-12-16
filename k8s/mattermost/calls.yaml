@@ -1,0 +1,53 @@
+# Call media for Mattermost Calls, over UDP with TCP as fallback, on port 8443.
+#
+# It can’t use the HTTP ingress, so it goes through SURF’s shared MKS gateway,
+# which reserves port 8443 on 145.38.219.66 for namespace nde (listener
+# nde-8443 on the mks-tcp and mks-udp gateways). Mattermost advertises that
+# address to clients through MM_CALLS_ICE_HOST_OVERRIDE in helmrelease.yaml.
+#
+# A separate Service, because the nde-app chart’s Service can’t set a protocol.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mattermost-calls
+  namespace: nde
+spec:
+  selector:
+    app.kubernetes.io/name: mattermost
+  ports:
+    - name: calls-tcp
+      port: 8443
+      protocol: TCP
+    - name: calls-udp
+      port: 8443
+      protocol: UDP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: TCPRoute
+metadata:
+  name: mattermost-calls
+  namespace: nde
+spec:
+  parentRefs:
+    - name: mks-tcp
+      namespace: infrastructure
+      sectionName: nde-8443
+  rules:
+    - backendRefs:
+        - name: mattermost-calls
+          port: 8443
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: UDPRoute
+metadata:
+  name: mattermost-calls
+  namespace: nde
+spec:
+  parentRefs:
+    - name: mks-udp
+      namespace: infrastructure
+      sectionName: nde-8443
+  rules:
+    - backendRefs:
+        - name: mattermost-calls
+          port: 8443
