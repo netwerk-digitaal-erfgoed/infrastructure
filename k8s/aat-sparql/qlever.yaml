@@ -215,8 +215,26 @@ spec:
       - hosts:
           - sparql.netwerkdigitaalerfgoed.nl
         annotations:
-          # Global limits for public visitors; see rate-limit.yaml.
-          traefik.ingress.kubernetes.io/router.middlewares: nde-aat-sparql-rate-limit@kubernetescrd,nde-aat-sparql-in-flight@kubernetescrd
+          # Limits per visitor IP address. traefik-shared ignores Traefik
+          # Middlewares (its kubernetescrd provider is off), so we use the
+          # ingress-nginx annotations, which Traefik translates. Both key on
+          # the connection’s remote address. Until SURF enables the PROXY
+          # protocol on the load balancer, that is one of a handful of
+          # cluster-internal SNAT addresses rather than the visitor’s.
+          #
+          # Traefik keeps these counters per replica, so the effective limit
+          # is the value below times the number of traefik-shared replicas.
+          #
+          # The Network of Terms is exempt by going around the ingress: it
+          # queries the cluster-internal Service
+          # (http://aat-sparql.nde.svc.cluster.local/).
+          #
+          # 10 requests per second on average, with bursts up to 30 (10 × 3).
+          nginx.ingress.kubernetes.io/limit-rps: "10"
+          nginx.ingress.kubernetes.io/limit-burst-multiplier: "3"
+          # QLever has 2 cores; more queries at once only make each one slower.
+          # This caps each visitor, not the total.
+          nginx.ingress.kubernetes.io/limit-connections: "4"
         paths:
           - path: /aat
             pathType: Prefix
