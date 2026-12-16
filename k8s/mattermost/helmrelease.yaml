@@ -80,6 +80,11 @@ spec:
             value: https://push-test.mattermost.com
           - name: MM_EMAILSETTINGS_PUSHNOTIFICATIONCONTENTS
             value: generic_no_channel
+          # Advertise the MKS gateway’s address for call media (see calls.yaml).
+          # Without it, Calls finds its public IP through STUN, which returns
+          # the cluster’s outgoing address, which accepts no incoming traffic.
+          - name: MM_CALLS_ICE_HOST_OVERRIDE
+            value: 145.38.219.66
           - name: MM_FILESETTINGS_DRIVERNAME
             value: amazons3
           - name: MM_FILESETTINGS_AMAZONS3ENDPOINT
