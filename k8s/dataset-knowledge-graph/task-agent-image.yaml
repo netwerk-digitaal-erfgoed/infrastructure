@@ -7,7 +7,7 @@
 # in the DKG lockfile (@lde/task-runner-http ^0.1.0, so 0.1.x). LDE versions its 0.x packages
 # with minor = breaking, so a protocol change arrives as 0.2.0, and the agent may only move to it
 # together with a DKG dependency bump to the same minor. Raise the range with that bump.
-apiVersion: image.toolkit.fluxcd.io/v1beta2
+apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImageRepository
 metadata:
   name: dataset-knowledge-graph-task-agent
@@ -16,7 +16,7 @@ spec:
   image: ghcr.io/ldelements/task-runner-http
   interval: 24h
 ---
-apiVersion: image.toolkit.fluxcd.io/v1beta2
+apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImagePolicy
 metadata:
   name: dataset-knowledge-graph-task-agent

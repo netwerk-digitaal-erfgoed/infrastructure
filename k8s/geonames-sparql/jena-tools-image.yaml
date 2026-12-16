@@ -10,7 +10,7 @@
 # Both repositories publish identical tags and both policies use the same range, so loader and
 # server still move together. They are separate reconciliations, so if one repository publishes a
 # release before the other, the two can differ until the second is picked up.
-apiVersion: image.toolkit.fluxcd.io/v1beta2
+apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImageRepository
 metadata:
   name: geonames-sparql-jena-tools
@@ -19,7 +19,7 @@ spec:
   image: netwerkdigitaalerfgoed/jena-tools
   interval: 24h
 ---
-apiVersion: image.toolkit.fluxcd.io/v1beta2
+apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImagePolicy
 metadata:
   name: geonames-sparql-jena-tools
