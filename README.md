@@ -1,6 +1,7 @@
 # NDE Infrastructure
 
 This repository contains infrastructure configuration for running NDE applications in a Kubernetes cluster.
+The cluster is SURF’s Managed Kubernetes Service (MKS); see SURF’s [MKS User Instructions](https://servicedesk.surf.nl/wiki/spaces/WIKI/pages/367296850/MKS+User+Instructions).
 
 This configuration follows the [CLARIAH Infrastructure Requirements](https://github.com/CLARIAH/clariah-plus/blob/main/requirements/infrastructure-requirements.md).
 Software running in this infrastructure must meet the [NDE Software Requirements](doc/software-requirements.md).
