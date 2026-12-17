@@ -19,7 +19,7 @@ spec:
       - name: app
         image:
           repository: ghcr.io/netwerk-digitaal-erfgoed/network-of-terms-status
-          tag: 20261216151320-2d68140 # {"$imagepolicy": "nde:network-of-terms-status:tag"}
+          tag: 20261217065947-7b8b552 # {"$imagepolicy": "nde:network-of-terms-status:tag"}
         port: 3000
         # Polling all sources at once briefly needs more than SURF’s default limit of 250m.
         resources:
