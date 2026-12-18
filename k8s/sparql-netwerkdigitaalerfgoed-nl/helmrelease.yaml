@@ -1,0 +1,160 @@
+# Front door for https://sparql.netwerkdigitaalerfgoed.nl, the shared host of
+# NDE’s own SPARQL endpoints, one path per QLever:
+#
+#   /aat                      aat-sparql (k8s/aat-sparql)
+#   /dataset-knowledge-graph  dataset-knowledge-graph-qlever (k8s/dataset-knowledge-graph)
+#
+# Each endpoint URL negotiates on Accept. A browser gets an LDForge query
+# editor for that endpoint; everything else goes to QLever, which answers a
+# GET without a query with a 404 of its own. A client asking for SPARQL results
+# or RDF wins even when it also accepts HTML, and POST always goes to QLever.
+# LDForge’s own requests ask for results or RDF, so the editor and its endpoint
+# share one URL, as do the editor’s share links (?query=…).
+#
+# nginx negotiates because the cluster’s Traefik cannot match on Accept. The
+# Network of Terms does not pass through here: it queries the QLever Services
+# directly.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: sparql-netwerkdigitaalerfgoed-nl
+  namespace: nde
+spec:
+  serviceAccountName: nde
+  interval: 30m
+  chart:
+    spec:
+      chart: helm/nde-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: nde
+  values:
+    containers:
+      - name: app
+        image:
+          repository: nginx
+          tag: "1.31.11-alpine" # {"$imagepolicy": "nde:sparql-netwerkdigitaalerfgoed-nl:tag"}
+        port: 80
+        flux:
+          policy:
+            type: semver
+            pattern: '^(?P<version>\d+\.\d+\.\d+)-alpine$'
+            extract: '$version'
+            range: "~1"
+        # Probe nginx itself, not the QLevers behind it: a QLever that is
+        # rebuilding its index must not take the editor down.
+        livenessProbe:
+          httpGet:
+            path: /healthz
+        readinessProbe:
+          httpGet:
+            path: /healthz
+        volumeMounts:
+          - name: nginx-config
+            mountPath: /etc/nginx/conf.d
+    volumes:
+      - name: nginx-config
+        configMap:
+          name: sparql-netwerkdigitaalerfgoed-nl-nginx
+    configMaps:
+      - name: nginx
+        data:
+          default.conf: |
+            # A client that names SPARQL results or RDF gets QLever, also when
+            # it accepts HTML too; one that only names HTML (a browser) gets the
+            # editor. First matching regex wins. Leave out application/xml:
+            # browsers send it when they open a page.
+            map $http_accept $accepts_html {
+              default                                                                                                                                       0;
+              "~*(application/sparql-results|application/qlever-results|text/csv|text/tab-separated-values|text/turtle|application/n-triples|application/n-quads|application/trig|application/ld\+json|application/rdf\+xml)" 0;
+              "~*text/html"                                                                                                                                 1;
+            }
+
+            map "$request_method:$accepts_html" $serve_editor {
+              default    0;
+              "GET:1"    1;
+              "HEAD:1"   1;
+            }
+
+            server {
+              listen 80 default_server;
+
+              # Queries can be long, in the URL or POSTed; results can be large
+              # and slow. nginx refuses a request line over 8 KB by default.
+              large_client_header_buffers 4 64k;
+              client_max_body_size 10m;
+              proxy_read_timeout 300s;
+              proxy_buffering off;
+              proxy_http_version 1.1;
+
+              location = /healthz {
+                access_log off;
+                return 200;
+              }
+
+              location ~ ^/aat(/|$) {
+                add_header Vary Accept always;
+                if ($serve_editor) {
+                  rewrite ^ /.editor last;
+                }
+                # QLever answers a query on any path.
+                proxy_pass http://aat-sparql;
+              }
+
+              location ~ ^/dataset-knowledge-graph(/|$) {
+                add_header Vary Accept always;
+                if ($serve_editor) {
+                  rewrite ^ /.editor last;
+                }
+                proxy_pass http://dataset-knowledge-graph-qlever;
+              }
+
+              location = /.editor {
+                internal;
+                default_type text/html;
+                add_header Vary Accept always;
+                alias /etc/nginx/conf.d/editor.html;
+              }
+
+              location / {
+                return 404;
+              }
+            }
+          # The query editor, for every endpoint: LDForge from esm.sh, whose
+          # ?standalone builds bundle their dependencies.
+          editor.html: |
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>SPARQL</title>
+              <link rel="stylesheet" href="https://esm.sh/@ldforge/editor@1.5.2/dist/styles.css">
+            </head>
+            <body>
+              <div id="editor"></div>
+              <script type="module">
+                import { createHttpExecutor } from 'https://esm.sh/@ldforge/core@1.0.2?standalone';
+                import { createEditor } from 'https://esm.sh/@ldforge/editor@1.5.2?standalone';
+                import { createTableRenderer, createBooleanRenderer, createJsonRenderer } from 'https://esm.sh/@ldforge/renderers@1.1.2?standalone';
+
+                // The page’s own URL is the endpoint; LDForge’s requests ask for results, so nginx sends them to QLever.
+                const endpoint = location.origin + location.pathname.replace(/\/+$/, '');
+                document.title = `SPARQL – ${endpoint}`;
+                const parameters = new URLSearchParams(location.search);
+                const editor = createEditor(document.getElementById('editor'), {
+                  executor: createHttpExecutor({ endpoint }),
+                  query: parameters.get('query') ?? 'SELECT * WHERE { ?s ?p ?o } LIMIT 10',
+                  renderers: [createTableRenderer(), createBooleanRenderer(), createJsonRenderer()],
+                });
+                if (parameters.get('execute') === 'true') editor.run();
+              </script>
+            </body>
+            </html>
+    ingresses:
+      # Holds the host’s TLS certificate. For now the QLever releases keep their
+      # own, more specific ingresses for /aat and /dataset-knowledge-graph; they
+      # move here once this certificate is issued.
+      - hosts:
+          - sparql.netwerkdigitaalerfgoed.nl
