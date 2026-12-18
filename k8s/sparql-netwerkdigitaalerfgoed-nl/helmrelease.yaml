@@ -153,8 +153,31 @@ spec:
             </body>
             </html>
     ingresses:
-      # Holds the host’s TLS certificate. For now the QLever releases keep their
-      # own, more specific ingresses for /aat and /dataset-knowledge-graph; they
-      # move here once this certificate is issued.
+      # Holds the host’s TLS certificate, and serves every path but /aat.
       - hosts:
           - sparql.netwerkdigitaalerfgoed.nl
+      # AAT, with limits per visitor IP address. Annotations apply to a whole
+      # ingress, hence one of its own; like every ingress but the first, it has
+      # no TLS of its own and is served with the first one’s certificate.
+      #
+      # traefik-shared ignores Traefik Middlewares (its kubernetescrd provider is
+      # off), so we use the ingress-nginx annotations, which Traefik translates.
+      # Both key on the connection’s remote address, which is the visitor’s
+      # because the load balancer passes it on through the PROXY protocol.
+      # Traefik keeps these counters per replica, so the effective limit is the
+      # value below times the number of traefik-shared replicas.
+      - name: aat
+        hosts:
+          - sparql.netwerkdigitaalerfgoed.nl
+        annotations:
+          # 10 requests per second on average, with bursts up to 30 (10 × 3).
+          nginx.ingress.kubernetes.io/limit-rps: "10"
+          nginx.ingress.kubernetes.io/limit-burst-multiplier: "3"
+          # QLever has 2 cores; more queries at once only make each one slower.
+          # This caps each visitor, not the total.
+          nginx.ingress.kubernetes.io/limit-connections: "4"
+        paths:
+          - path: /aat
+            pathType: Prefix
+        tls:
+          enabled: false
