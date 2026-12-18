@@ -1,0 +1,30 @@
+{{- /*
+  A workflow has no containers in this chart: its images are workflow
+  parameters, such as a CronWorkflow’s arguments, so they are listed in
+  images[] instead. Each gets the ImageRepository and ImagePolicy that
+  nde-app generates for a container, so their `# {"$imagepolicy": …}` markers
+  resolve.
+*/ -}}
+{{- range .Values.images }}
+{{- $fluxEnabled := ne ((.flux).enabled) false }}
+{{- if $fluxEnabled }}
+{{- $fluxName := include "nde-workflow.fluxName" (list ((.flux).name) (include "nde-workflow.fullname" $) (required "images[].name is required" .name)) }}
+{{- $repository := required "images[].repository is required" .repository }}
+---
+apiVersion: {{ include "nde-workflow.imageApiVersion" $ }}
+kind: ImageRepository
+metadata:
+  name: {{ $fluxName }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "nde-workflow.labels" $ | nindent 4 }}
+spec:
+  image: {{ $repository }}
+  {{- $defaultInterval := (hasPrefix "ghcr.io/netwerk-digitaal-erfgoed" $repository) | ternary "1m" "24h" }}
+  interval: {{ ((.flux).interval) | default $defaultInterval }}
+  {{- if or ((.flux).secretRef) (hasPrefix "ghcr.io" $repository) }}
+  secretRef:
+    name: {{ ((.flux).secretRef) | default "ghcr" }}
+  {{- end }}
+{{- end }}
+{{- end }}

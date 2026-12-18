@@ -1,0 +1,29 @@
+{{- range .Values.cronWorkflows }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: {{ include "nde-workflow.fullname" $ }}-{{ required "cronWorkflows[].name is required" .name }}
+  labels:
+    {{- include "nde-workflow.labels" $ | nindent 4 }}
+spec:
+  schedules:
+    {{- toYaml (required "cronWorkflows[].schedules is required" .schedules) | nindent 4 }}
+  {{- with .timezone }}
+  timezone: {{ . | quote }}
+  {{- end }}
+  {{- with .concurrencyPolicy }}
+  concurrencyPolicy: {{ . }}
+  {{- end }}
+  {{- if .suspend }}
+  suspend: true
+  {{- end }}
+  workflowSpec:
+    workflowTemplateRef:
+      name: {{ .workflowTemplate | default (include "nde-workflow.fullname" $) }}
+    {{- with .parameters }}
+    arguments:
+      parameters:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+{{- end }}

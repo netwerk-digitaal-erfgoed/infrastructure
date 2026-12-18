@@ -1,0 +1,14 @@
+{{- range .Values.configMaps }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "nde-workflow.fullname" $ }}-{{ required "configMaps[].name is required" .name }}
+  labels:
+    {{- include "nde-workflow.labels" $ | nindent 4 }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+data:
+  {{- toYaml .data | nindent 2 }}
+{{- end }}

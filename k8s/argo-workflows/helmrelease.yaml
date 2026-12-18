@@ -1,0 +1,122 @@
+# Argo Workflows: the workflow controller and the Argo server (API and UI).
+#
+# SURF installs and upgrades the Argo CRDs (the minimal ones, for v4.1.7), so
+# this release must never touch them, and the chart's appVersion must stay in
+# step with them: upgrade the chart only after SURF has upgraded the CRDs.
+#
+# We only have permissions in the nde namespace, so everything runs namespaced:
+# Roles instead of ClusterRoles, and the controller and server only watch nde.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: argo
+spec:
+  url: https://argoproj.github.io/argo-helm
+  interval: 24h
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: argo-workflows
+spec:
+  serviceAccountName: nde
+  interval: 30m
+  chart:
+    spec:
+      chart: argo-workflows
+      version: 2.0.22 # Argo Workflows v4.1.7, matching the CRDs SURF installed.
+      sourceRef:
+        kind: HelmRepository
+        name: argo
+  install:
+    crds: Skip
+  upgrade:
+    crds: Skip
+  values:
+    crds:
+      install: false
+
+    # Namespaced install: no ClusterRoles or ClusterRoleBindings.
+    singleNamespace: true
+    createAggregateRoles: false
+
+    # Workflows run as a service account of their own, which the nde-workflow
+    # chart creates per release, not as a shared one from this chart.
+    workflow:
+      rbac:
+        create: false
+
+    # Default artifact repository: the argo-workflow-artifacts bucket in SURF’s
+    # object store, with the account’s key from the s3 secret. The controller
+    # mounts the secret into the workflow pods itself, so their service accounts
+    # need no access to it. See README.md.
+    useStaticCredentials: true
+    artifactRepository:
+      s3:
+        endpoint: objectstore.surf.nl
+        region: default
+        addressingStyle: path
+        insecure: false
+        bucket: argo-workflow-artifacts
+        keyFormat: "{{workflow.name}}/{{pod.name}}"
+        accessKeySecret:
+          name: s3
+          key: key
+        secretKeySecret:
+          name: s3
+          key: secret
+
+    controller:
+      clusterWorkflowTemplates:
+        enabled: false
+      # Defaults for every Workflow, can be overridden.
+      workflowDefaults:
+        spec:
+          # Without a TTL, finished workflows and their pods stay in the cluster
+          # forever.
+          ttlStrategy:
+            secondsAfterSuccess: 604800 # 7 days
+            secondsAfterFailure: 2592000 # 30 days
+          podGC:
+            strategy: OnWorkflowSuccess
+            deleteDelayDuration: 24h
+          volumeClaimGC:
+            strategy: OnWorkflowCompletion
+          artifactGC:
+            strategy: OnWorkflowDeletion
+            forceFinalizerRemoval: true
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+
+    server:
+      # Client mode: every request must carry a Kubernetes bearer token, and the
+      # server acts with that token's permissions. See README.md.
+      authModes: [client]
+      # TLS ends at the ingress.
+      secure: false
+      clusterWorkflowTemplates:
+        enabled: false
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+      ingress:
+        enabled: true
+        ingressClassName: traefik-shared
+        # The same annotations the nde-app chart sets on its ingresses.
+        annotations:
+          nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+          cert-manager.io/cluster-issuer: harica
+          cert-manager.io/usages: server auth,digital signature,client auth
+        hosts:
+          - workflows.netwerkdigitaalerfgoed.nl
+        tls:
+          - secretName: argo-workflows-server-tls
+            hosts:
+              - workflows.netwerkdigitaalerfgoed.nl

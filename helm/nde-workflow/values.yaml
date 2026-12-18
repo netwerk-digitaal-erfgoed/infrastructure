@@ -1,0 +1,48 @@
+# Image pull secrets for the workflow pods, set on the service account they run
+# as. Defaults to ghcr: the chart can’t tell which images a workflow runs, as
+# they are workflow parameters.
+imagePullSecrets: []
+  # - name: ghcr
+
+# Standalone PersistentVolumeClaims, for state that outlives a single workflow
+# run. Reference them in the WorkflowTemplate’s volumes as <fullname>-<name>.
+pvcs: []
+  # - name: data            # Required, used in PVC name (fullname-name)
+  #   size: 1Gi             # Required
+  #   accessMode: ReadWriteOnce  # Optional, defaults to ReadWriteOnce
+  #   storageClass: hdd      # Optional, defaults to hdd
+
+# ConfigMaps
+configMaps: []
+  # - name: config          # Required, used in ConfigMap name (fullname-name)
+  #   labels:               # Optional
+  #     # Lets templates read single values through configMapKeyRef.
+  #     workflows.argoproj.io/configmap-type: Parameter
+  #   data:
+  #     key: value
+
+# CronWorkflows, each running a WorkflowTemplate on a schedule
+cronWorkflows: []
+  # - name: weekly                 # Required, used in CronWorkflow name (fullname-name)
+  #   schedules: ["0 4 * * 0"]     # Required
+  #   timezone: Europe/Amsterdam   # Optional
+  #   concurrencyPolicy: Forbid    # Optional: Allow (default) | Forbid | Replace
+  #   suspend: true                # Optional: schedule no new Workflows; a running Workflow continues
+  #   workflowTemplate: my-template  # Optional, defaults to the release name
+  #   parameters:                  # Optional: the template’s arguments
+  #     - name: image
+  #       value: ghcr.io/org/image:20261022120000-abc1234 # {"$imagepolicy": "nde:my-workflow"}
+
+# Images the workflow runs, for Flux image automation (generates ImageRepository
+# + ImagePolicy, named <fullname> for app and <fullname>-<name> otherwise). Put
+# the # {"$imagepolicy": …} marker on the parameter that holds the image.
+images: []
+  # - name: app                    # Required
+  #   repository: ghcr.io/org/image  # Required
+  #   flux:
+  #     enabled: true  # Default
+  #     interval: 1m   # Optional: 1m for NDE images, 24h for others
+  #     secretRef: ghcr  # Optional, defaults to ghcr for ghcr.io images
+  #     policy:
+  #       type: numerical  # or "semver"
+  #       range: ""  # For semver, e.g. '~1.0' or '^1.0.0'
