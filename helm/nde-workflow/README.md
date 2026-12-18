@@ -62,8 +62,6 @@ metadata:
 spec:
   entrypoint: main
   serviceAccountName: my-workflow # Created by the chart.
-  artifactGC:
-    serviceAccountName: my-workflow # Deletes the workflow’s artifacts.
   arguments:
     parameters:
       - name: image
@@ -98,5 +96,6 @@ Leave `cronWorkflows` empty for a workflow that only runs when submitted by hand
 [nde-app](../../README.md#image-automation) sets up image automation for each of its containers. A workflow has no containers in this chart: its images are usually workflow parameters, so list them in `images` instead.
 Each entry in `images` creates an ImageRepository and ImagePolicy, named `<release>` for `app` and `<release>-<name>` otherwise, with the same `flux` options as an nde-app container.
 Put a `# {"$imagepolicy": "nde:<policy name>"}` marker on the parameter value in the HelmRelease, as in the example above, and Flux updates it.
+Flux updates markers anywhere in `k8s/`, so the marker can also be on the default value of the parameter in the WorkflowTemplate: then workflows submitted by hand run the latest image too ([loda-pipeline](../../k8s/loda-pipeline/workflowtemplate.yaml) does this).
 
 See [values.yaml](values.yaml) for all options.

@@ -24,15 +24,18 @@ ClusterWorkflowTemplates are not available.
 Workflow [artifacts](https://argo-workflows.readthedocs.io/en/latest/walk-through/artifacts/) are stored in the `argo-workflow-artifacts` bucket of [SURF’s object store](../../README.md#object-storage), under `<workflow name>/<pod name>/`, with the account’s key from the `s3` secret.
 The controller mounts that secret into the workflow pods, so their service accounts need no access to it.
 
-The bucket must exist before the first workflow writes an artifact:
+The bucket must exist before the first workflow writes an artifact, and it deletes artifacts itself 30 days after they were written, the longest a workflow is kept.
+Argo’s own artifact garbage collection is not used: it needs a service account per WorkflowTemplate and leaves artifacts behind when it fails.
+Neither can be set from this repository, so run once:
 
 ```shell
 aws --profile nde s3 mb s3://argo-workflow-artifacts
+aws --profile nde s3api put-bucket-lifecycle-configuration --bucket argo-workflow-artifacts \
+  --lifecycle-configuration '{"Rules": [{"ID": "expire-artifacts", "Status": "Enabled", "Filter": {"Prefix": ""}, "Expiration": {"Days": 30}}]}'
+aws --profile nde s3api get-bucket-lifecycle-configuration --bucket argo-workflow-artifacts
 ```
 
-Artifacts are deleted together with their workflow (`artifactGC` in the workflow defaults), that is when its TTL expires.
-That needs a service account with the permissions to do so: set `spec.artifactGC.serviceAccountName` in each WorkflowTemplate to the one the [nde-workflow chart](../../helm/nde-workflow/README.md) creates.
-If artifact GC fails, the workflow is deleted anyway, and its artifacts stay in the bucket.
+The artifacts of a deleted workflow stay until the rule removes them.
 
 Artifacts can be viewed and downloaded in the UI.
 The Argo server reads them with the token of whoever asks, so `argo-user` may read the `s3` secret ([user-rbac.yaml](user-rbac.yaml)).

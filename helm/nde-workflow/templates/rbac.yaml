@@ -1,7 +1,8 @@
 {{- /*
   The service account workflow pods run as; reference it in the
   WorkflowTemplate’s serviceAccountName. Argo’s init and wait containers use
-  its token, so it is always mounted. The minimum permissions below are those from
+  its token, so don’t disable automountServiceAccountToken. The minimum
+  permissions below are those from
   https://argo-workflows.readthedocs.io/en/latest/workflow-rbac/. The Argo
   controller’s own permissions come from the argo-workflows release
   (k8s/argo-workflows), not from this chart.
@@ -12,13 +13,10 @@ metadata:
   name: {{ include "nde-workflow.fullname" . }}
   labels:
     {{- include "nde-workflow.labels" . | nindent 4 }}
-automountServiceAccountToken: true
+{{- with .Values.imagePullSecrets }}
 imagePullSecrets:
-  {{- if .Values.imagePullSecrets }}
-  {{- toYaml .Values.imagePullSecrets | nindent 2 }}
-  {{- else }}
-  - name: ghcr
-  {{- end }}
+  {{- toYaml . | nindent 2 }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -31,13 +29,6 @@ rules:
   - apiGroups: [argoproj.io]
     resources: [workflowtaskresults]
     verbs: [create, patch]
-  # Delete a workflow’s artifacts with it (artifactGC).
-  - apiGroups: [argoproj.io]
-    resources: [workflowartifactgctasks]
-    verbs: [list, watch]
-  - apiGroups: [argoproj.io]
-    resources: [workflowartifactgctasks/status]
-    verbs: [patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

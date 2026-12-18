@@ -7,11 +7,16 @@
 # We only have permissions in the nde namespace, so everything runs namespaced:
 # Roles instead of ClusterRoles, and the controller and server only watch nde.
 apiVersion: source.toolkit.fluxcd.io/v1
-kind: HelmRepository
+kind: OCIRepository
 metadata:
-  name: argo
+  name: argo-workflows
 spec:
-  url: https://argoproj.github.io/argo-helm
+  url: oci://ghcr.io/argoproj/argo-helm/argo-workflows
+  ref:
+    tag: 2.0.22 # Argo Workflows v4.1.7, matching the CRDs SURF installed.
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
   interval: 24h
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -21,18 +26,12 @@ metadata:
 spec:
   serviceAccountName: nde
   interval: 30m
-  chart:
-    spec:
-      chart: argo-workflows
-      version: 2.0.22 # Argo Workflows v4.1.7, matching the CRDs SURF installed.
-      sourceRef:
-        kind: HelmRepository
-        name: argo
-  install:
-    crds: Skip
-  upgrade:
-    crds: Skip
+  chartRef:
+    kind: OCIRepository
+    name: argo-workflows
   values:
+    # The chart renders its CRDs from templates, so this, not the HelmRelease’s
+    # install.crds/upgrade.crds, keeps it from touching SURF’s CRDs.
     crds:
       install: false
 
@@ -49,14 +48,13 @@ spec:
     # Default artifact repository: the argo-workflow-artifacts bucket in SURF’s
     # object store, with the account’s key from the s3 secret. The controller
     # mounts the secret into the workflow pods itself, so their service accounts
-    # need no access to it. See README.md.
-    useStaticCredentials: true
+    # need no access to it. The bucket expires artifacts itself after 30 days
+    # (no artifactGC). See README.md.
     artifactRepository:
       s3:
         endpoint: objectstore.surf.nl
         region: default
         addressingStyle: path
-        insecure: false
         bucket: argo-workflow-artifacts
         keyFormat: "{{workflow.name}}/{{pod.name}}"
         accessKeySecret:
@@ -82,9 +80,6 @@ spec:
             deleteDelayDuration: 24h
           volumeClaimGC:
             strategy: OnWorkflowCompletion
-          artifactGC:
-            strategy: OnWorkflowDeletion
-            forceFinalizerRemoval: true
       resources:
         requests:
           cpu: 100m
@@ -96,8 +91,6 @@ spec:
       # Client mode: every request must carry a Kubernetes bearer token, and the
       # server acts with that token's permissions. See README.md.
       authModes: [client]
-      # TLS ends at the ingress.
-      secure: false
       clusterWorkflowTemplates:
         enabled: false
       resources:
@@ -106,6 +99,7 @@ spec:
           memory: 64Mi
         limits:
           memory: 256Mi
+      # TLS ends at the ingress; the server itself serves plain HTTP.
       ingress:
         enabled: true
         ingressClassName: traefik-shared

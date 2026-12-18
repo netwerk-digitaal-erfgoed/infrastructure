@@ -1,8 +1,8 @@
 # Image pull secrets for the workflow pods, set on the service account they run
-# as. Defaults to ghcr: the chart can’t tell which images a workflow runs, as
+# as. ghcr by default: the chart can’t tell which images a workflow runs, as
 # they are workflow parameters.
-imagePullSecrets: []
-  # - name: ghcr
+imagePullSecrets:
+  - name: ghcr
 
 # Standalone PersistentVolumeClaims, for state that outlives a single workflow
 # run. Reference them in the WorkflowTemplate’s volumes as <fullname>-<name>.

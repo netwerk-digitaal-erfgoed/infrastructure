@@ -20,7 +20,7 @@ jobs:
           sudo mv kubeconform /usr/local/bin/
 
       - name: Lint Helm charts
-        run: helm lint helm/nde-app helm/nde-workflow
+        run: helm lint helm/*/
 
       # The version and notes that merging this pull request would release
       # (see nde-app.yml); nothing is pushed.
@@ -32,7 +32,7 @@ jobs:
 
       - name: Validate HelmReleases
         run: |
-          for hr in $(grep -rlE 'chart: helm/nde-(app|workflow)$' k8s); do
+          for hr in $(grep -rl 'chart: helm/' k8s); do
             echo "=== Validating $hr ==="
             name=$(yq '.metadata.name' "$hr")
             chart=$(yq '.spec.chart.spec.chart' "$hr")
