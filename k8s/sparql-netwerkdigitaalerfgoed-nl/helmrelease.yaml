@@ -53,15 +53,10 @@ spec:
         volumeMounts:
           - name: nginx-config
             mountPath: /etc/nginx/conf.d
-          - name: editor
-            mountPath: /usr/share/nginx/editor
     volumes:
       - name: nginx-config
         configMap:
           name: sparql-netwerkdigitaalerfgoed-nl-nginx
-      - name: editor
-        configMap:
-          name: sparql-netwerkdigitaalerfgoed-nl-editor
     configMaps:
       - name: nginx
         data:
@@ -85,9 +80,8 @@ spec:
             server {
               listen 80 default_server;
 
-              # Queries can be long, in the URL (the editor sends GET) or POSTed;
-              # results can be large and slow. nginx refuses a request line over
-              # 8 KB by default.
+              # Queries can be long, in the URL or POSTed; results can be large
+              # and slow. nginx refuses a request line over 8 KB by default.
               large_client_header_buffers 4 64k;
               client_max_body_size 10m;
               proxy_read_timeout 300s;
@@ -116,184 +110,45 @@ spec:
                 proxy_pass http://dataset-knowledge-graph-qlever;
               }
 
-              # The editor page lists the endpoints when opened without one.
-              location = / {
-                add_header Vary Accept always;
-                if ($serve_editor) {
-                  rewrite ^ /.editor last;
-                }
-                return 404;
-              }
-
               location = /.editor {
                 internal;
                 default_type text/html;
                 add_header Vary Accept always;
-                add_header Cache-Control "no-cache" always;
-                alias /usr/share/nginx/editor/index.html;
+                alias /etc/nginx/conf.d/editor.html;
               }
 
               location / {
                 return 404;
               }
             }
-      - name: editor
-        data:
-          # The query editor. It reads the endpoint from its own path, so one page
-          # serves every endpoint. LDForge comes from esm.sh as ES modules, pinned
-          # to exact versions. The deps parameter pins the LDForge, CodeMirror and Lezer
-          # packages they share to the versions npm installs them with: without
-          # it, each package brings its own copy, and CodeMirror refuses to
-          # start (“Unrecognized extension value”). Bump them all together.
-          index.html: |
+          # The query editor, for every endpoint: LDForge from esm.sh, whose
+          # ?standalone builds bundle their dependencies.
+          editor.html: |
             <!DOCTYPE html>
-            <html lang="nl">
+            <html>
             <head>
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1">
-              <title>SPARQL – Netwerk Digitaal Erfgoed</title>
+              <title>SPARQL</title>
               <link rel="stylesheet" href="https://esm.sh/@ldforge/editor@1.5.2/dist/styles.css">
-              <style>
-                body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 80rem; padding: 1rem; color: #1a1a1a; }
-                h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
-                p { margin: 0 0 1rem; }
-                code { overflow-wrap: anywhere; }
-                a { color: #0b5cad; }
-              </style>
             </head>
             <body>
-              <main>
-                <h1 id="title"></h1>
-                <p id="description"></p>
-                <div id="editor"></div>
-              </main>
-              <script type="importmap">
-                {
-                  "imports": {
-                    "@ldforge/core": "https://esm.sh/@ldforge/core@1.0.2",
-                    "@ldforge/editor": "https://esm.sh/@ldforge/editor@1.5.2?deps=@ldforge/core@1.0.2,@ldforge/prefixes@1.0.2,@codemirror/autocomplete@6.20.4,@codemirror/commands@6.11.2,@codemirror/lang-json@6.0.2,@codemirror/language@6.13.1,@codemirror/lint@6.9.8,@codemirror/state@6.7.6,@codemirror/view@6.44.3,@lezer/common@1.5.7,@lezer/highlight@1.2.5,@lezer/json@1.0.3,@lezer/lr@1.4.14",
-                    "@ldforge/prefixes/extended": "https://esm.sh/@ldforge/prefixes@1.0.2/extended",
-                    "@ldforge/renderers": "https://esm.sh/@ldforge/renderers@1.1.2?deps=@ldforge/core@1.0.2,@ldforge/prefixes@1.0.2,@codemirror/autocomplete@6.20.4,@codemirror/commands@6.11.2,@codemirror/lang-json@6.0.2,@codemirror/language@6.13.1,@codemirror/lint@6.9.8,@codemirror/state@6.7.6,@codemirror/view@6.44.3,@lezer/common@1.5.7,@lezer/highlight@1.2.5,@lezer/json@1.0.3,@lezer/lr@1.4.14",
-                    "@ldforge/charts": "https://esm.sh/@ldforge/charts@1.0.2?deps=@ldforge/core@1.0.2,@ldforge/prefixes@1.0.2,@codemirror/autocomplete@6.20.4,@codemirror/commands@6.11.2,@codemirror/lang-json@6.0.2,@codemirror/language@6.13.1,@codemirror/lint@6.9.8,@codemirror/state@6.7.6,@codemirror/view@6.44.3,@lezer/common@1.5.7,@lezer/highlight@1.2.5,@lezer/json@1.0.3,@lezer/lr@1.4.14",
-                    "@ldforge/network": "https://esm.sh/@ldforge/network@1.0.2?deps=@ldforge/core@1.0.2,@ldforge/prefixes@1.0.2,@codemirror/autocomplete@6.20.4,@codemirror/commands@6.11.2,@codemirror/lang-json@6.0.2,@codemirror/language@6.13.1,@codemirror/lint@6.9.8,@codemirror/state@6.7.6,@codemirror/view@6.44.3,@lezer/common@1.5.7,@lezer/highlight@1.2.5,@lezer/json@1.0.3,@lezer/lr@1.4.14",
-                    "@ldforge/timeline": "https://esm.sh/@ldforge/timeline@1.0.2?deps=@ldforge/core@1.0.2,@ldforge/prefixes@1.0.2,@codemirror/autocomplete@6.20.4,@codemirror/commands@6.11.2,@codemirror/lang-json@6.0.2,@codemirror/language@6.13.1,@codemirror/lint@6.9.8,@codemirror/state@6.7.6,@codemirror/view@6.44.3,@lezer/common@1.5.7,@lezer/highlight@1.2.5,@lezer/json@1.0.3,@lezer/lr@1.4.14",
-                    "@ldforge/pivot": "https://esm.sh/@ldforge/pivot@1.0.2?deps=@ldforge/core@1.0.2,@ldforge/prefixes@1.0.2,@codemirror/autocomplete@6.20.4,@codemirror/commands@6.11.2,@codemirror/lang-json@6.0.2,@codemirror/language@6.13.1,@codemirror/lint@6.9.8,@codemirror/state@6.7.6,@codemirror/view@6.44.3,@lezer/common@1.5.7,@lezer/highlight@1.2.5,@lezer/json@1.0.3,@lezer/lr@1.4.14",
-                    "@ldforge/tree": "https://esm.sh/@ldforge/tree@1.0.2?deps=@ldforge/core@1.0.2,@ldforge/prefixes@1.0.2,@codemirror/autocomplete@6.20.4,@codemirror/commands@6.11.2,@codemirror/lang-json@6.0.2,@codemirror/language@6.13.1,@codemirror/lint@6.9.8,@codemirror/state@6.7.6,@codemirror/view@6.44.3,@lezer/common@1.5.7,@lezer/highlight@1.2.5,@lezer/json@1.0.3,@lezer/lr@1.4.14"
-                  }
-                }
-              </script>
+              <div id="editor"></div>
               <script type="module">
-                import { createHttpExecutor } from '@ldforge/core';
-                import { createEditor } from '@ldforge/editor';
-                import { prefixes } from '@ldforge/prefixes/extended';
-                import {
-                  createTableRenderer,
-                  createCardsRenderer,
-                  createBooleanRenderer,
-                  createJsonRenderer,
-                  createResourceLoader,
-                } from '@ldforge/renderers';
-                import { createChartRenderer } from '@ldforge/charts';
-                import { createNetworkRenderer } from '@ldforge/network';
-                import { createTimelineRenderer } from '@ldforge/timeline';
-                import { createPivotRenderer } from '@ldforge/pivot';
-                import { createTreeRenderer } from '@ldforge/tree';
+                import { createHttpExecutor } from 'https://esm.sh/@ldforge/core@1.0.2?standalone';
+                import { createEditor } from 'https://esm.sh/@ldforge/editor@1.5.2?standalone';
+                import { createTableRenderer, createBooleanRenderer, createJsonRenderer } from 'https://esm.sh/@ldforge/renderers@1.1.2?standalone';
 
-                const locale = navigator.language.toLowerCase().startsWith('nl') ? 'nl' : 'en';
-                document.documentElement.lang = locale;
-
-                const classesQuery = `SELECT ?class (COUNT(?resource) AS ?resources) WHERE {
-              ?resource a ?class .
-            }
-            GROUP BY ?class
-            ORDER BY DESC(?resources)
-            LIMIT 25`;
-
-                const endpoints = {
-                  '/aat': {
-                    title: 'Art & Architecture Thesaurus (AAT)',
-                    description: {
-                      nl: 'NDE’s kopie van Getty’s AAT als Linked Art, met een volledige-tekstindex op namen.',
-                      en: 'NDE’s copy of Getty’s AAT as Linked Art, with a full-text index on names.',
-                    },
-                    query: `PREFIX aat: <http://vocab.getty.edu/aat/>
-            PREFIX crm: <http://www.cidoc-crm.org/cidoc-crm/>
-            PREFIX ql: <http://qlever.cs.uni-freiburg.de/builtin-functions/>
-
-            # Terms with a Dutch name that has a word starting with “kasteel”
-            SELECT ?term ?name WHERE {
-              ?name ql:has-word ?word .
-              FILTER(STRSTARTS(?word, "kasteel"))
-              ?nameNode crm:P190_has_symbolic_content ?name ;
-                crm:P72_has_language aat:300388256 .
-              ?term crm:P1_is_identified_by ?nameNode .
-            }
-            LIMIT 25`,
-                  },
-                  '/dataset-knowledge-graph': {
-                    title: 'Dataset Knowledge Graph',
-                    description: {
-                      nl: 'Samenvattingen van de datasets in het Datasetregister.',
-                      en: 'Summaries of the datasets in the Dataset Register.',
-                    },
-                    query: classesQuery,
-                  },
-                };
-
-                const path = location.pathname.replace(/\/+$/, '');
-                const target = endpoints[path];
-                const title = document.getElementById('title');
-                const description = document.getElementById('description');
-
-                if (target === undefined) {
-                  title.textContent = locale === 'nl' ? 'SPARQL-endpoints' : 'SPARQL endpoints';
-                  const list = document.createElement('ul');
-                  for (const [endpointPath, endpoint] of Object.entries(endpoints)) {
-                    const item = document.createElement('li');
-                    const link = document.createElement('a');
-                    link.href = endpointPath;
-                    link.textContent = endpoint.title;
-                    item.append(link, ` – ${endpoint.description[locale]}`);
-                    list.append(item);
-                  }
-                  description.replaceWith(list);
-                } else {
-                  const endpointUrl = location.origin + path;
-                  document.title = `${target.title} – SPARQL`;
-                  title.textContent = target.title;
-                  const endpointCode = document.createElement('code');
-                  endpointCode.textContent = endpointUrl;
-                  description.append(
-                    `${target.description[locale]} ${locale === 'nl' ? 'SPARQL-endpoint:' : 'SPARQL endpoint:'} `,
-                    endpointCode,
-                  );
-
-                  // A share link carries its query in ?query=, and execute=true to run it.
-                  const parameters = new URLSearchParams(location.search);
-                  // POST, so a long query doesn’t hit a URL length limit.
-                  const executor = createHttpExecutor({ endpoint: endpointUrl, method: 'POST' });
-                  const editor = createEditor(document.getElementById('editor'), {
-                    query: parameters.get('query') ?? target.query,
-                    locale,
-                    executor,
-                    prefixesCollapsed: true,
-                    editorRows: 15,
-                    autoGrow: false,
-                    sparql: { prefixes },
-                    renderers: [
-                      createTableRenderer({ loadResource: createResourceLoader(executor) }),
-                      createCardsRenderer(),
-                      createChartRenderer(),
-                      createNetworkRenderer(),
-                      createTimelineRenderer(),
-                      createPivotRenderer(),
-                      createTreeRenderer(),
-                      createBooleanRenderer(),
-                      createJsonRenderer(),
-                    ],
-                  });
-                  if (parameters.get('execute') === 'true') void editor.run();
-                }
+                // The page’s own URL is the endpoint; LDForge’s requests ask for results, so nginx sends them to QLever.
+                const endpoint = location.origin + location.pathname.replace(/\/+$/, '');
+                document.title = `SPARQL – ${endpoint}`;
+                const parameters = new URLSearchParams(location.search);
+                const editor = createEditor(document.getElementById('editor'), {
+                  executor: createHttpExecutor({ endpoint }),
+                  query: parameters.get('query') ?? 'SELECT * WHERE { ?s ?p ?o } LIMIT 10',
+                  renderers: [createTableRenderer(), createBooleanRenderer(), createJsonRenderer()],
+                });
+                if (parameters.get('execute') === 'true') editor.run();
               </script>
             </body>
             </html>
