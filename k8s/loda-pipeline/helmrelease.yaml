@@ -1,0 +1,49 @@
+# What the LODA pipeline workflow needs around its WorkflowTemplate
+# (workflowtemplate.yaml). See helm/nde-workflow/README.md.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: loda-pipeline
+spec:
+  serviceAccountName: nde
+  interval: 30m
+  chart:
+    spec:
+      chart: helm/nde-workflow
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: nde
+  values:
+    configMaps:
+      # Single values the templates read through configMapKeyRef.
+      - name: config
+        labels:
+          workflows.argoproj.io/configmap-type: Parameter
+        data:
+          qlever-memory-gb: '8'
+          rdf2edm-memory-limit: 12Gi
+      # Environment of the pipeline CLI steps.
+      - name: env
+        data:
+          LOG_FORMAT: plain
+          PROVENANCE_DIR: provenance
+    pvcs:
+      # What record writes and check reads, so that the next run skips the
+      # pipelines whose source and pipeline are unchanged.
+      - name: provenance
+        size: 1Gi
+    cronWorkflows:
+      - name: weekly
+        schedules: ['0 4 * * 0']
+        timezone: Europe/Amsterdam
+        concurrencyPolicy: Forbid
+        parameters:
+          - name: upload
+            value: 'true'
+    # The image parameters, with their markers, are in workflowtemplate.yaml.
+    images:
+      - name: app
+        repository: ghcr.io/netwerk-digitaal-erfgoed/loda-pipeline
+      - name: rdf2edm
+        repository: ghcr.io/netwerk-digitaal-erfgoed/loda-rdf2edm

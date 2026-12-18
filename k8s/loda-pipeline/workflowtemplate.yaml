@@ -1,0 +1,366 @@
+# The LODA pipeline: checks the pipelines in loda-pipeline’s pipelines.yaml
+# and, for each that changed, transforms its dataset to EDM, describes it and
+# uploads it. The resources it uses (service account, ConfigMaps, the
+# provenance PVC, the weekly CronWorkflow) come from helmrelease.yaml.
+#
+# TTL, pod and volume claim garbage collection are workflow defaults of the
+# controller (k8s/argo-workflows/helmrelease.yaml); the artifact bucket expires
+# artifacts itself.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: loda-pipeline
+spec:
+  entrypoint: main
+  serviceAccountName: loda-pipeline # Created by the chart.
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+
+  workflowMetadata:
+    annotations:
+      workflows.argoproj.io/title: 'LODA pipeline: {{workflow.parameters.pipeline}}'
+      workflows.argoproj.io/description: |
+        Runs `{{workflow.parameters.pipeline}}` from `pipelines.yaml`.
+
+  arguments:
+    parameters:
+      - name: pipeline
+        value: all
+      - name: upload
+        value: 'false'
+        enum: ['false', 'true']
+      # Flux keeps the images up to date, also for workflows submitted by hand.
+      - name: image
+        value: ghcr.io/netwerk-digitaal-erfgoed/loda-pipeline:20261217000000-0000000 # {"$imagepolicy": "nde:loda-pipeline"}
+      - name: rdf2edm-image
+        value: ghcr.io/netwerk-digitaal-erfgoed/loda-rdf2edm:20261217000000-0000000 # {"$imagepolicy": "nde:loda-pipeline-rdf2edm"}
+
+  # Output and imports of all steps; deleted when the workflow completes.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: hdd
+        resources:
+          requests:
+            storage: 50Gi
+
+  volumes:
+    - name: task-agent
+      emptyDir: {}
+    - name: provenance
+      persistentVolumeClaim:
+        claimName: loda-pipeline-provenance
+
+  templates:
+    - name: main
+      parallelism: 2
+      dag:
+        failFast: false
+        tasks:
+          - name: check
+            template: check
+          - name: pipeline
+            template: pipeline
+            depends: check
+            withParam: '{{tasks.check.outputs.parameters.results}}'
+            arguments:
+              parameters:
+                - {name: pipeline, value: '{{item.pipeline}}'}
+                - {name: status, value: '{{item.status}}'}
+                - {name: error, value: '{{item.error}}'}
+                - {name: groups, value: '{{item.groups}}'}
+                - {name: dataset-file, value: '{{item.datasetFile}}'}
+                - {name: fingerprint, value: '{{item.sourceFingerprint}}'}
+                - {name: pipeline-version, value: '{{item.pipelineVersion}}'}
+
+    - name: pipeline
+      inputs:
+        parameters:
+          - name: pipeline
+          - name: status
+          - name: error
+          - name: groups
+          - name: dataset-file
+          - name: fingerprint
+          - name: pipeline-version
+      dag:
+        tasks:
+          - name: check-failed
+            template: check-failed
+            when: '{{inputs.parameters.status}} == failed'
+            arguments:
+              parameters:
+                - {name: pipeline, value: '{{inputs.parameters.pipeline}}'}
+                - {name: error, value: '{{inputs.parameters.error}}'}
+
+          - name: transform-schema-ap
+            template: transform
+            when: "{{=inputs.parameters.status == 'ready' && inputs.parameters.groups contains 'nde-schema-ap'}}"
+            arguments:
+              parameters:
+                - {name: pipeline, value: '{{inputs.parameters.pipeline}}'}
+                - {name: group, value: nde-schema-ap}
+                - {name: dataset-file, value: '{{inputs.parameters.dataset-file}}'}
+                - {name: output-file, value: 'output/{{inputs.parameters.pipeline}}/schema-ap.nt'}
+
+          - name: transform-edm
+            template: transform
+            depends: transform-schema-ap
+            when: '{{inputs.parameters.status}} == ready'
+            arguments:
+              parameters:
+                - {name: pipeline, value: '{{inputs.parameters.pipeline}}'}
+                - {name: group, value: edm}
+                - {name: dataset-file, value: '{{inputs.parameters.dataset-file}}'}
+                - name: input-file
+                  value: "{{=inputs.parameters.groups contains 'nde-schema-ap' ? 'output/' + inputs.parameters.pipeline + '/schema-ap.nt' : ''}}"
+                - {name: output-file, value: 'output/{{inputs.parameters.pipeline}}/edm.nt'}
+
+          - name: rdf2edm
+            template: rdf2edm
+            depends: transform-edm.Succeeded
+            arguments:
+              parameters:
+                - {name: pipeline, value: '{{inputs.parameters.pipeline}}'}
+
+          - name: describe
+            template: describe
+            depends: rdf2edm.Succeeded
+            arguments:
+              parameters:
+                - {name: pipeline, value: '{{inputs.parameters.pipeline}}'}
+                - {name: dataset-file, value: '{{inputs.parameters.dataset-file}}'}
+
+          - name: upload
+            template: upload
+            depends: describe.Succeeded
+            arguments:
+              parameters:
+                - {name: pipeline, value: '{{inputs.parameters.pipeline}}'}
+
+          - name: record
+            template: record
+            depends: upload.Succeeded
+            when: '{{workflow.parameters.upload}} == true'
+            arguments:
+              parameters:
+                - {name: pipeline, value: '{{inputs.parameters.pipeline}}'}
+                - {name: fingerprint, value: '{{inputs.parameters.fingerprint}}'}
+                - {name: pipeline-version, value: '{{inputs.parameters.pipeline-version}}'}
+
+    - name: check
+      timeout: 30m
+      outputs:
+        parameters:
+          - name: results
+            valueFrom:
+              path: /tmp/check.json
+      container:
+        image: '{{workflow.parameters.image}}'
+        command: [/sbin/tini, -s, --, sh, -c]
+        args:
+          - |
+            if [ "$PIPELINE" = all ]; then set --; else set -- --pipeline "$PIPELINE"; fi
+            exec node pipeline/build/cli/index.js check --outputFile /tmp/check.json "$@"
+        workingDir: /app
+        env:
+          - {name: PIPELINE, value: '{{workflow.parameters.pipeline}}'}
+          - {name: RDF2EDM_IMAGE, value: '{{workflow.parameters.rdf2edm-image}}'}
+        envFrom:
+          - configMapRef:
+              name: loda-pipeline-env
+        volumeMounts:
+          - {name: data, mountPath: /app/output, subPath: output}
+          - {name: data, mountPath: /app/imports, subPath: imports}
+          - {name: provenance, mountPath: /app/provenance}
+
+    - name: check-failed
+      inputs:
+        parameters:
+          - name: pipeline
+          - name: error
+      container:
+        image: '{{workflow.parameters.image}}'
+        command: [sh, -c, 'echo "Check of $PIPELINE failed: $ERROR" >&2; exit 1']
+        env:
+          - {name: PIPELINE, value: '{{inputs.parameters.pipeline}}'}
+          - {name: ERROR, value: '{{inputs.parameters.error}}'}
+
+    - name: transform
+      inputs:
+        parameters:
+          - name: pipeline
+          - name: group
+          - name: dataset-file
+          - name: output-file
+          - name: input-file
+            value: ''
+          - name: qlever-memory-gb
+            valueFrom:
+              configMapKeyRef:
+                name: loda-pipeline-config
+                key: qlever-memory-gb
+      outputs:
+        artifacts:
+          - name: validation-report
+            path: '/app/output/{{inputs.parameters.pipeline}}/validation'
+            optional: true
+            archive:
+              tar: {}
+      podSpecPatch: |
+        containers:
+          - name: qlever
+            resources:
+              limits:
+                memory: '{{=asInt(inputs.parameters["qlever-memory-gb"]) * 2}}Gi'
+
+      initContainers:
+        - name: copy-task-agent
+          image: ghcr.io/ldelements/task-runner-http:0.1.0
+          imagePullPolicy: IfNotPresent
+          command: [cp, /task-agent, /agent/task-agent]
+          volumeMounts:
+            - {name: task-agent, mountPath: /agent}
+
+      container:
+        image: '{{workflow.parameters.image}}'
+        command: [/sbin/tini, -s, --, sh, -c]
+        args:
+          - >-
+            exec node pipeline/build/cli/index.js transform
+            --pipeline "$PIPELINE" --group "$GROUP"
+            --inputDatasetFile "$DATASET_FILE" --outputFile "$OUTPUT_FILE"
+            ${INPUT_FILE:+--inputFile "$INPUT_FILE"}
+        workingDir: /app
+        env:
+          - {name: PIPELINE, value: '{{inputs.parameters.pipeline}}'}
+          - {name: GROUP, value: '{{inputs.parameters.group}}'}
+          - {name: DATASET_FILE, value: '{{inputs.parameters.dataset-file}}'}
+          - {name: INPUT_FILE, value: '{{inputs.parameters.input-file}}'}
+          - {name: OUTPUT_FILE, value: '{{inputs.parameters.output-file}}'}
+          - {name: QLEVER_MEMORY_GB, value: '{{inputs.parameters.qlever-memory-gb}}'}
+          - {name: IMPORT_DIR, value: 'imports/{{inputs.parameters.pipeline}}'}
+          - {name: STAGE_OUTPUT_DIR, value: 'output/{{inputs.parameters.pipeline}}/stages'}
+          - {name: VALIDATION_OUTPUT_DIR, value: 'output/{{inputs.parameters.pipeline}}/validation'}
+        envFrom:
+          - configMapRef:
+              name: loda-pipeline-env
+        volumeMounts:
+          - {name: data, mountPath: /app/output, subPath: output}
+          - {name: data, mountPath: /app/imports, subPath: imports}
+
+      sidecars:
+        - name: qlever
+          image: adfreiburg/qlever:commit-a14e0a0
+          imagePullPolicy: IfNotPresent
+          command: [/agent/task-agent]
+          volumeMounts:
+            - {name: task-agent, mountPath: /agent}
+            - {name: data, mountPath: /app/imports, subPath: imports}
+
+    - name: rdf2edm
+      inputs:
+        parameters:
+          - name: pipeline
+          - name: memory-limit
+            valueFrom:
+              configMapKeyRef:
+                name: loda-pipeline-config
+                key: rdf2edm-memory-limit
+      podSpecPatch: |
+        containers:
+          - name: main
+            resources:
+              limits:
+                memory: '{{inputs.parameters.memory-limit}}'
+      container:
+        image: '{{workflow.parameters.rdf2edm-image}}'
+        command: [/app/crawler/rdf2edm.sh, -input_file, edm.nt, -output_file, ./edm.xml.zip]
+        workingDir: '/app/output/{{inputs.parameters.pipeline}}'
+        volumeMounts:
+          - {name: data, mountPath: /app/output, subPath: output}
+
+    - name: describe
+      inputs:
+        parameters:
+          - name: pipeline
+          - name: dataset-file
+      container:
+        image: '{{workflow.parameters.image}}'
+        command: [/sbin/tini, -s, --, node, pipeline/build/cli/index.js]
+        args:
+          - describe
+          - --pipeline={{inputs.parameters.pipeline}}
+          - --datasetFile={{inputs.parameters.dataset-file}}
+          - --ntFile=output/{{inputs.parameters.pipeline}}/edm.nt
+          - --ntGzFile=output/{{inputs.parameters.pipeline}}/edm.nt.gz
+          - --edmXmlZipFile=output/{{inputs.parameters.pipeline}}/edm.xml.zip
+          - --descriptionFile=output/{{inputs.parameters.pipeline}}/description.ttl
+        workingDir: /app
+        envFrom:
+          - configMapRef:
+              name: loda-pipeline-env
+        volumeMounts:
+          - {name: data, mountPath: /app/output, subPath: output}
+
+    # A dry run unless the upload parameter is true.
+    - name: upload
+      inputs:
+        parameters:
+          - name: pipeline
+      container:
+        image: '{{workflow.parameters.image}}'
+        command: [/sbin/tini, -s, --, sh, -c]
+        args:
+          - |
+            if [ "$UPLOAD" = true ]; then set --; else set -- --dry-run; fi
+            exec node pipeline/build/cli/index.js upload --pipeline "$PIPELINE" \
+              --file-nt "output/$PIPELINE/edm.nt.gz" \
+              --file-xml "output/$PIPELINE/edm.xml.zip" \
+              --description "output/$PIPELINE/description.ttl" "$@"
+        workingDir: /app
+        env:
+          - {name: PIPELINE, value: '{{inputs.parameters.pipeline}}'}
+          - {name: UPLOAD, value: '{{workflow.parameters.upload}}'}
+          # The object store credentials that applications in the cluster
+          # share (README.md#object-storage).
+          - name: S3_ACCESS_KEY_ID
+            valueFrom:
+              secretKeyRef:
+                name: s3
+                key: key
+          - name: S3_SECRET_ACCESS_KEY
+            valueFrom:
+              secretKeyRef:
+                name: s3
+                key: secret
+        envFrom:
+          - configMapRef:
+              name: loda-pipeline-env
+        volumeMounts:
+          - {name: data, mountPath: /app/output, subPath: output}
+
+    - name: record
+      inputs:
+        parameters:
+          - name: pipeline
+          - name: fingerprint
+          - name: pipeline-version
+      container:
+        image: '{{workflow.parameters.image}}'
+        command: [/sbin/tini, -s, --, node, pipeline/build/cli/index.js]
+        args:
+          - record
+          - --pipeline={{inputs.parameters.pipeline}}
+          - --fingerprint={{inputs.parameters.fingerprint}}
+          - --pipelineVersion={{inputs.parameters.pipeline-version}}
+        workingDir: /app
+        envFrom:
+          - configMapRef:
+              name: loda-pipeline-env
+        volumeMounts:
+          - {name: provenance, mountPath: /app/provenance}
