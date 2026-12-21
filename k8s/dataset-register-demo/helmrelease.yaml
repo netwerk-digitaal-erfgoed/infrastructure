@@ -28,7 +28,7 @@ spec:
       - name: php
         image:
           repository: ghcr.io/netwerk-digitaal-erfgoed/registry-demo-php-fpm
-          tag: 20261217115433-eef9ecf # {"$imagepolicy": "nde:dataset-register-demo-php:tag"}
+          tag: 20261221105959-79d1678 # {"$imagepolicy": "nde:dataset-register-demo-php:tag"}
         port: 9000
         volumeMounts:
           - mountPath: /datasetdescriptions
