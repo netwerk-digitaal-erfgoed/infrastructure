@@ -25,7 +25,7 @@ spec:
       - name: app
         image:
           repository: ghcr.io/netwerk-digitaal-erfgoed/status-announcements
-          tag: 20261218101757-23be00f # {"$imagepolicy": "nde:status-announcements:tag"}
+          tag: 20261221101844-4179695 # {"$imagepolicy": "nde:status-announcements:tag"}
         port: 3000
         env:
           - name: UPTIMEROBOT_STATUS_PAGE_ID
