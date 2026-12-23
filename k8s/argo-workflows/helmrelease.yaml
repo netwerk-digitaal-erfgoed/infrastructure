@@ -70,10 +70,10 @@ spec:
       workflowDefaults:
         spec:
           # Without a TTL, finished workflows and their pods stay in the cluster
-          # forever.
+          # forever. This is also how long their artifacts are kept (artifactGC
+          # below); the archive keeps showing them in the UI after that.
           ttlStrategy:
-            secondsAfterSuccess: 604800 # 7 days
-            secondsAfterFailure: 2592000 # 30 days
+            secondsAfterCompletion: 2592000 # 30 days
           podGC:
             strategy: OnWorkflowSuccess
             deleteDelayDuration: 24h
@@ -84,6 +84,23 @@ spec:
             strategy: OnWorkflowDeletion
             serviceAccountName: argo-artifact-gc
             forceFinalizerRemoval: true
+      # Workflow archive: finished workflows are written to Postgres
+      # (helmrelease-postgres.yaml), so the UI still shows them, without logs or
+      # artifacts, after their TTL deletes them. See README.md.
+      persistence:
+        archive: true
+        archiveTTL: 180d
+        postgresql:
+          host: argo-workflows-postgres
+          port: 5432
+          database: argo
+          tableName: argo_workflows
+          userNameSecret:
+            name: argo-workflows-postgres
+            key: username
+          passwordSecret:
+            name: argo-workflows-postgres
+            key: password
       resources:
         requests:
           cpu: 100m

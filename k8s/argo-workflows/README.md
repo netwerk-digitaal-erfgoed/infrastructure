@@ -4,7 +4,8 @@
 It is installed from the upstream [argo-workflows Helm chart](https://github.com/argoproj/argo-helm/tree/main/charts/argo-workflows) ([helmrelease.yaml](helmrelease.yaml)):
 
 - the **workflow controller**, which runs Workflows and CronWorkflows;
-- the **Argo server**, the API and UI at <https://workflows.netwerkdigitaalerfgoed.nl>.
+- the **Argo server**, the API and UI at <https://workflows.netwerkdigitaalerfgoed.nl>;
+- a **Postgres** database for the [workflow archive](#workflow-archive) ([helmrelease-postgres.yaml](helmrelease-postgres.yaml)).
 
 To deploy a workflow, use the [nde-workflow chart](../../helm/nde-workflow/README.md).
 
@@ -23,7 +24,7 @@ ClusterWorkflowTemplates are not available.
 Workflow [artifacts](https://argo-workflows.readthedocs.io/en/latest/walk-through/artifacts/) are stored in the `argo-workflow-artifacts` bucket of [SURF’s object store](../../README.md#object-storage), under `<workflow name>/<pod name>/`, with the account’s key from the `s3` secret.
 The controller mounts that secret into the workflow pods, so their service accounts need no access to it.
 
-Artifacts are deleted together with their workflow, that is when its TTL expires (`ttlStrategy` in the workflow defaults in [helmrelease.yaml](helmrelease.yaml)): after 7 days for a workflow that succeeded and 30 days for one that failed.
+Artifacts are deleted together with their workflow, that is when its TTL expires (`ttlStrategy` in the workflow defaults in [helmrelease.yaml](helmrelease.yaml)): 30 days after it finished.
 Argo’s [artifact garbage collection](https://argo-workflows.readthedocs.io/en/latest/walk-through/artifacts/#artifact-garbage-collection) does this, from pods that run as the `argo-artifact-gc` service account ([artifact-gc-rbac.yaml](artifact-gc-rbac.yaml)), set for every workflow in the workflow defaults.
 WorkflowTemplates need no `artifactGC` settings of their own.
 
@@ -46,6 +47,15 @@ Outside the UI, use the AWS CLI:
 ```shell
 aws --profile nde s3 ls s3://argo-workflow-artifacts/<workflow name>/
 ```
+
+## Workflow archive
+
+The [workflow archive](https://argo-workflows.readthedocs.io/en/latest/workflow-archive/) stores every finished workflow in Postgres, so the UI and `argo archive` still show it after its TTL has deleted it from the cluster: its steps, parameters, results and errors, for 180 days (`archiveTTL`).
+Its pod logs and artifacts are not kept: logs go with the pods (`podGC`), artifacts with the workflow after 30 days.
+
+The controller creates and migrates its tables itself.
+The database is [backed up](../../helm/nde-app/README.md#velero-volume-backups) like the other nde-app databases.
+The controller, the server and Postgres all read the user and password from the `argo-workflows-postgres` secret ([k8s/secrets](../secrets/README.md)).
 
 ## Logging in
 
