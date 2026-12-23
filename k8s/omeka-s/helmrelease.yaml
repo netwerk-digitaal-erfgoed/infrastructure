@@ -23,7 +23,7 @@ spec:
       - name: nginx
         image:
           repository: ghcr.io/netwerk-digitaal-erfgoed/omeka-s-nginx
-          tag: 20261217190640-155d729 # {"$imagepolicy": "nde:omeka-s-nginx:tag"}
+          tag: 20261223190635-97ebca7 # {"$imagepolicy": "nde:omeka-s-nginx:tag"}
         port: 80
         env:
           - name: RESTART_TRIGGER
