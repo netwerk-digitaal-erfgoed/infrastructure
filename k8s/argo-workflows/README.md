@@ -11,7 +11,6 @@ To deploy a workflow, use the [nde-workflow chart](../../helm/nde-workflow/READM
 ## CRDs
 
 SURF installs and upgrades the Argo CRDs (the minimal ones), not this repository, so the HelmRelease skips them.
-They are currently at v4.1.7.
 The chart’s Argo version (its `appVersion`) must match the CRDs: only upgrade the chart after SURF has upgraded the CRDs to the same Argo version.
 
 ## Namespaced install
@@ -24,18 +23,20 @@ ClusterWorkflowTemplates are not available.
 Workflow [artifacts](https://argo-workflows.readthedocs.io/en/latest/walk-through/artifacts/) are stored in the `argo-workflow-artifacts` bucket of [SURF’s object store](../../README.md#object-storage), under `<workflow name>/<pod name>/`, with the account’s key from the `s3` secret.
 The controller mounts that secret into the workflow pods, so their service accounts need no access to it.
 
-The bucket must exist before the first workflow writes an artifact, and it deletes artifacts itself 30 days after they were written, the longest a workflow is kept.
-Argo’s own artifact garbage collection is not used: it needs a service account per WorkflowTemplate and leaves artifacts behind when it fails.
-Neither can be set from this repository, so run once:
+Artifacts are deleted together with their workflow, that is when its TTL expires (`ttlStrategy` in the workflow defaults in [helmrelease.yaml](helmrelease.yaml)): after 7 days for a workflow that succeeded and 30 days for one that failed.
+Argo’s [artifact garbage collection](https://argo-workflows.readthedocs.io/en/latest/walk-through/artifacts/#artifact-garbage-collection) does this, from pods that run as the `argo-artifact-gc` service account ([artifact-gc-rbac.yaml](artifact-gc-rbac.yaml)), set for every workflow in the workflow defaults.
+WorkflowTemplates need no `artifactGC` settings of their own.
+
+If garbage collection fails, the workflow is deleted anyway and its artifacts stay in the bucket.
+As a backstop, the bucket itself deletes artifacts 90 days after they were written, well after any workflow’s TTL.
+The bucket and that rule can’t be set from this repository: create them once, before the first workflow writes an artifact:
 
 ```shell
 aws --profile nde s3 mb s3://argo-workflow-artifacts
 aws --profile nde s3api put-bucket-lifecycle-configuration --bucket argo-workflow-artifacts \
-  --lifecycle-configuration '{"Rules": [{"ID": "expire-artifacts", "Status": "Enabled", "Filter": {"Prefix": ""}, "Expiration": {"Days": 30}}]}'
+  --lifecycle-configuration '{"Rules": [{"ID": "expire-artifacts", "Status": "Enabled", "Filter": {"Prefix": ""}, "Expiration": {"Days": 90}}]}'
 aws --profile nde s3api get-bucket-lifecycle-configuration --bucket argo-workflow-artifacts
 ```
-
-The artifacts of a deleted workflow stay until the rule removes them.
 
 Artifacts can be viewed and downloaded in the UI.
 The Argo server reads them with the token of whoever asks, so `argo-user` may read the `s3` secret ([user-rbac.yaml](user-rbac.yaml)).

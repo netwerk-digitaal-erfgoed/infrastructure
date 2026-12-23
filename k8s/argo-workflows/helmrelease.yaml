@@ -48,8 +48,7 @@ spec:
     # Default artifact repository: the argo-workflow-artifacts bucket in SURF’s
     # object store, with the account’s key from the s3 secret. The controller
     # mounts the secret into the workflow pods itself, so their service accounts
-    # need no access to it. The bucket expires artifacts itself after 30 days
-    # (no artifactGC). See README.md.
+    # need no access to it.
     artifactRepository:
       s3:
         endpoint: objectstore.surf.nl
@@ -80,6 +79,11 @@ spec:
             deleteDelayDuration: 24h
           volumeClaimGC:
             strategy: OnWorkflowCompletion
+          # Delete a workflow's artifacts when its TTL deletes it.
+          artifactGC:
+            strategy: OnWorkflowDeletion
+            serviceAccountName: argo-artifact-gc
+            forceFinalizerRemoval: true
       resources:
         requests:
           cpu: 100m
