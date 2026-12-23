@@ -50,8 +50,9 @@ aws --profile nde s3 ls s3://argo-workflow-artifacts/<workflow name>/
 
 ## Workflow archive
 
-The [workflow archive](https://argo-workflows.readthedocs.io/en/latest/workflow-archive/) stores every finished workflow in Postgres, so the UI and `argo archive` still show it after its TTL has deleted it from the cluster: its steps, parameters, results and errors, for 180 days (`archiveTTL`).
-Its pod logs and artifacts are not kept: logs go with the pods (`podGC`), artifacts with the workflow after 30 days.
+The [workflow archive](https://argo-workflows.readthedocs.io/en/latest/workflow-archive/) stores every finished workflow in Postgres, so the UI and `argo archive` still show it after its TTL has deleted it from the cluster: its steps, parameters, results and errors, for 90 days (`archiveTTL`).
+Its pod logs and artifacts are not kept: artifacts go with the workflow after 30 days, and logs go with the pods, which `podGC` deletes 72 hours after the workflow finishes, whether it succeeded or failed.
+After that, find the logs in Loki: the UI shows an error when you open them.
 
 The controller creates and migrates its tables itself.
 The database is [backed up](../../helm/nde-app/README.md#velero-volume-backups) like the other nde-app databases.

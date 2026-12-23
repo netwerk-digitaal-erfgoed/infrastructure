@@ -73,9 +73,10 @@ spec:
           # below); the archive keeps showing them in the UI after that.
           ttlStrategy:
             secondsAfterCompletion: 2592000 # 30 days
+          # After the pod is deleted logs can be inspected in Grafana.
           podGC:
-            strategy: OnWorkflowSuccess
-            deleteDelayDuration: 24h
+            strategy: OnWorkflowCompletion
+            deleteDelayDuration: 72h
           volumeClaimGC:
             strategy: OnWorkflowCompletion
           # Delete a workflow's artifacts when its TTL deletes it.
