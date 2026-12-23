@@ -30,8 +30,7 @@ spec:
     kind: OCIRepository
     name: argo-workflows
   values:
-    # The chart renders its CRDs from templates, so this, not the HelmRelease’s
-    # install.crds/upgrade.crds, keeps it from touching SURF’s CRDs.
+    # SURF provides the CRD installation for us.
     crds:
       install: false
 
@@ -89,7 +88,7 @@ spec:
       # artifacts, after their TTL deletes them. See README.md.
       persistence:
         archive: true
-        archiveTTL: 180d
+        archiveTTL: 90d
         postgresql:
           host: argo-workflows-postgres
           port: 5432
