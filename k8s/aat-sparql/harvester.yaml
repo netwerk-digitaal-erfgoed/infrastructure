@@ -37,7 +37,7 @@ spec:
         backoffLimit: 1
         restartPolicy: Never
         automountServiceAccountToken: false
-        image: ghcr.io/netwerk-digitaal-erfgoed/change-discovery-harvester:20261221101844-4179695 # {"$imagepolicy": "nde:aat-harvester"}
+        image: ghcr.io/netwerk-digitaal-erfgoed/change-discovery-harvester:20261223101813-531d312 # {"$imagepolicy": "nde:aat-harvester"}
         env:
           - name: STREAM
             value: https://data.getty.edu/vocab/activity-stream/type/type
