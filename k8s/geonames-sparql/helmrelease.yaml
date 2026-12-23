@@ -31,7 +31,7 @@ spec:
       - name: app
         image:
           repository: netwerkdigitaalerfgoed/fuseki
-          tag: "6.3.0" # {"$imagepolicy": "nde:geonames-sparql:tag"}
+          tag: "6.4.0" # {"$imagepolicy": "nde:geonames-sparql:tag"}
         # Fuseki Main does not auto-load $FUSEKI_BASE/config.ttl – it must be
         # passed explicitly via --config. Without this, Fuseki starts admin-only
         # with no datasets and /sparql returns 404.
