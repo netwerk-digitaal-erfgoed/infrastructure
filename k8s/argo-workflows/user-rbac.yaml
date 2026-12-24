@@ -1,0 +1,60 @@
+# Access for people using the Argo UI or CLI. The Argo server runs in client
+# auth mode, so it acts with the permissions of the token a user logs in with:
+# this service account's. See README.md for how to get the token.
+#
+# Users can submit, stop, retry and delete workflows. WorkflowTemplates and
+# CronWorkflows are managed in Git, so they are read-only here: changes made in
+# the UI would be overwritten by Flux anyway.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argo-user
+  namespace: nde
+---
+# A long-lived token for the service account, filled in by Kubernetes.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argo-user.service-account-token
+  namespace: nde
+  annotations:
+    kubernetes.io/service-account.name: argo-user
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-user
+  namespace: nde
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflows]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [argoproj.io]
+    resources: [workflowtemplates, cronworkflows, workfloweventbindings]
+    verbs: [get, list, watch]
+  # Step logs and events in the UI.
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+  # Artifacts in the UI: the server reads them from the artifact repository with
+  # the user’s token, so it needs the repository’s key (see helmrelease.yaml).
+  # This makes the key readable to anyone with this token.
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [s3]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-user
+  namespace: nde
+subjects:
+  - kind: ServiceAccount
+    name: argo-user
+    namespace: nde
+roleRef:
+  kind: Role
+  name: argo-user
+  apiGroup: rbac.authorization.k8s.io

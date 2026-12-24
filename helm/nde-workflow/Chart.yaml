@@ -1,0 +1,5 @@
+apiVersion: v2
+name: nde-workflow
+description: Generic Helm chart for running NDE Argo Workflows
+type: application
+version: 0.0.0

@@ -15,14 +15,17 @@ Software running in this infrastructure must meet the [NDE Software Requirements
 * Automatic TLS certificates via [cert-manager](https://cert-manager.io).
 * A shared [Helm chart](helm/nde-app) for deploying applications consistently, supporting Deployments, StatefulSets,
   CronJobs, ConfigMaps, and multi-container pods.
+* Batch jobs as [Argo Workflows](k8s/argo-workflows/README.md), deployed with the [nde-workflow Helm chart](helm/nde-workflow/README.md).
 * Daily off-site [backups](helm/nde-app/README.md#velero-volume-backups) of databases and file volumes.
 
 ## Repository structure
 
 ```
 ├─ helm/
-│  └─ nde-app/       # Helm chart for NDE applications
+│  ├─ nde-app/       # Helm chart for NDE applications
+│  └─ nde-workflow/  # Helm chart for Argo workflows
 ├─ k8s/              # Application deployments
+│  ├─ argo-workflows/ # Argo Workflows controller and server
 │  ├─ flux.yaml      # Flux image update automation
 │  ├─ rbac/          # Service account and roles
 │  ├─ secrets/       # Encrypted secrets

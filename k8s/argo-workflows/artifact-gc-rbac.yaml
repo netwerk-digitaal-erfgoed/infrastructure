@@ -1,0 +1,42 @@
+# The service account artifact garbage collection pods run as, for every
+# workflow: helmrelease.yaml sets it in the controller's workflowDefaults
+# (artifactGC.serviceAccountName). Without it, the pods would run as the
+# namespace's default service account.
+#
+# The pods only read which artifacts to delete and report back to the
+# controller. They delete the artifacts from the bucket with the s3 secret,
+# which the controller mounts into them itself, so this needs no access to it.
+# The permissions are those from
+# https://argo-workflows.readthedocs.io/en/latest/walk-through/artifacts/#artifact-garbage-collection
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argo-artifact-gc
+  namespace: nde
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-artifact-gc
+  namespace: nde
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflowartifactgctasks]
+    verbs: [list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [workflowartifactgctasks/status]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-artifact-gc
+  namespace: nde
+subjects:
+  - kind: ServiceAccount
+    name: argo-artifact-gc
+    namespace: nde
+roleRef:
+  kind: Role
+  name: argo-artifact-gc
+  apiGroup: rbac.authorization.k8s.io

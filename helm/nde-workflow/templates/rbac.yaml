@@ -1,0 +1,45 @@
+{{- /*
+  The service account workflow pods run as; reference it in the
+  WorkflowTemplate’s serviceAccountName. Argo’s init and wait containers use
+  its token, so don’t disable automountServiceAccountToken. The minimum
+  permissions below are those from
+  https://argo-workflows.readthedocs.io/en/latest/workflow-rbac/. The Argo
+  controller’s own permissions come from the argo-workflows release
+  (k8s/argo-workflows), not from this chart.
+*/ -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "nde-workflow.fullname" . }}
+  labels:
+    {{- include "nde-workflow.labels" . | nindent 4 }}
+{{- with .Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "nde-workflow.fullname" . }}-executor
+  labels:
+    {{- include "nde-workflow.labels" . | nindent 4 }}
+rules:
+  # Report each step’s outputs and progress to the controller.
+  - apiGroups: [argoproj.io]
+    resources: [workflowtaskresults]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "nde-workflow.fullname" . }}-executor
+  labels:
+    {{- include "nde-workflow.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "nde-workflow.fullname" . }}-executor
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "nde-workflow.fullname" . }}

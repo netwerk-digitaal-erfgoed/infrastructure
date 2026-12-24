@@ -1,0 +1,60 @@
+# The database of the workflow archive: finished workflows stay visible in the
+# Argo UI after their TTL deletes them from the cluster. See README.md.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: argo-workflows-postgres
+  namespace: nde
+spec:
+  serviceAccountName: nde
+  interval: 30m
+  chart:
+    spec:
+      chart: helm/nde-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: nde
+  values:
+    workload:
+      type: statefulset
+      podManagementPolicy: OrderedReady
+    backup:
+      enabled: true
+      dump:
+        command: PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U "${POSTGRES_USER:-postgres}" -Fc "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"
+        size: 1Gi
+    containers:
+      - name: app
+        image:
+          repository: postgres
+          tag: "18.7-alpine" # {"$imagepolicy": "nde:argo-workflows-postgres:tag"}
+        flux:
+          policy:
+            type: semver
+            pattern: '^(?P<version>\d+\.\d+)-alpine$'
+            extract: '$version.0'
+            range: "~18"
+        port: 5432
+        env:
+          - name: POSTGRES_DB
+            value: argo
+          # The same secret the Argo controller and server log in with.
+          - name: POSTGRES_USER
+            valueFrom:
+              secretKeyRef:
+                name: argo-workflows-postgres
+                key: username
+          - name: POSTGRES_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: argo-workflows-postgres
+                key: password
+        volumeMounts:
+          - name: data
+            mountPath: /var/lib/postgresql
+    persistentVolumes:
+      - name: data
+        size: 2Gi
+    service:
+      port: 5432

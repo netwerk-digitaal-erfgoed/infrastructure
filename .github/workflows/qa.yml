@@ -19,8 +19,8 @@ jobs:
           curl -sL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
           sudo mv kubeconform /usr/local/bin/
 
-      - name: Lint Helm chart
-        run: helm lint helm/nde-app
+      - name: Lint Helm charts
+        run: helm lint helm/*/
 
       # The version and notes that merging this pull request would release
       # (see nde-app.yml); nothing is pushed.
@@ -32,10 +32,11 @@ jobs:
 
       - name: Validate HelmReleases
         run: |
-          for hr in $(grep -rl 'chart: helm/nde-app' k8s); do
+          for hr in $(grep -rl 'chart: helm/' k8s); do
             echo "=== Validating $hr ==="
             name=$(yq '.metadata.name' "$hr")
-            yq '.spec.values' "$hr" | helm template "$name" helm/nde-app -f - | \
+            chart=$(yq '.spec.chart.spec.chart' "$hr")
+            yq '.spec.values' "$hr" | helm template "$name" "$chart" -f - | \
               kubeconform -strict -summary \
                 -schema-location default \
                 -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
